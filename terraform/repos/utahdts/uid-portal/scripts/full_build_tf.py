@@ -1139,6 +1139,9 @@ def _apply(environment: str, config: Mapping[str, Any], plan_file: Path) -> None
     api_name = _run(("terraform", "output", "-raw", "api_gateway_name"), cwd=config["tf_root"], capture=True).stdout.strip()
     vpc_json = _run(("terraform", "output", "-json", "lambda_vpc_config"), cwd=config["tf_root"], capture=True).stdout.strip()
     oidc_json = _run(("terraform", "output", "-json", "oidc_host_config"), cwd=config["tf_root"], capture=True).stdout.strip()
+    validator_json = release_validator_ingress(
+        _run(("terraform", "output", "-json"), cwd=config["tf_root"], capture=True).stdout
+    )
     _run(
         (
             sys.executable,
@@ -1157,8 +1160,22 @@ def _apply(environment: str, config: Mapping[str, Any], plan_file: Path) -> None
             vpc_json,
             "--expected-oidc-config-json",
             oidc_json,
+            "--expected-release-validator-json",
+            validator_json,
         )
     )
+
+
+def release_validator_ingress(outputs_json: str) -> str:
+    """The reviewed validator ingress, as the protected apply workflows pass it.
+
+    The release coordinator's validator is not a manifest function, so the
+    ingress audit admits it only from this exact Terraform output; null when
+    release orchestration is disabled.
+    """
+
+    value = json.loads(outputs_json).get("release_orchestration", {}).get("value")
+    return json.dumps(value["validator_ingress"] if value is not None else None)
 
 
 def _parser() -> argparse.ArgumentParser:
