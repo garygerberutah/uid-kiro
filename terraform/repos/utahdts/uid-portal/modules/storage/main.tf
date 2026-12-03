@@ -207,6 +207,23 @@ resource "aws_s3_bucket_cors_configuration" "owned_uploads" {
   }
 }
 
+# The browser fetches finished report artifacts directly with the presigned
+# URL from the job status, so the artifacts bucket answers CORS reads for the
+# same UI origins. Reads only: nothing in the browser writes artifacts.
+resource "aws_s3_bucket_cors_configuration" "artifacts" {
+  # Created buckets only, for the same replace-all reason as the uploads rule.
+  count  = contains(keys(local.created), "artifacts") ? 1 : 0
+  bucket = aws_s3_bucket.this["artifacts"].id
+
+  cors_rule {
+    allowed_headers = ["*"]
+    allowed_methods = ["GET", "HEAD"]
+    allowed_origins = var.browser_origins
+    expose_headers  = ["Content-Disposition", "Content-Length", "Content-Type", "ETag"]
+    max_age_seconds = 3000
+  }
+}
+
 # Deny anything that is not TLS. S3 accepts plaintext HTTP by default, and a
 # presigned URL works just as well over it.
 resource "aws_s3_bucket_policy" "tls_only" {
