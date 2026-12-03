@@ -774,7 +774,9 @@ def validate_full_stack(plan: Mapping[str, Any], environment: str) -> None:
             image_uri = values.get("image_uri")
             if (
                 values.get("package_type") != "Image"
-                or values.get("runtime") is not None
+                # The AWS provider reports an image function's absent runtime
+                # as an empty string; any named runtime is still refused.
+                or values.get("runtime") not in (None, "")
                 or values.get("layers") not in (None, [])
                 or not isinstance(image_uri, str)
                 or not image_uri.startswith(image_repository)
