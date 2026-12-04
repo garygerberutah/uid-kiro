@@ -65,3 +65,31 @@ else. It is missing every part of the live distribution that is not the bucket:
 
 Cutting DNS to it in that state loads the UI and fails every API call. Those
 four settings belong to the distribution owner, not to this stack.
+
+## The `/api` prefix function (C5)
+
+`api-prefix.js` is the second function of this stack, created only when
+`api_prefix_name` is set (for example `uid-portal-at-api-prefix`). It is
+executed directly by `ui/test/cloudfront/apiPrefix.test.js`.
+
+The browser session (`__Host-uid_session`, `SameSite=Strict`) works only when
+the API answers on the page's own origin: every cookie write must carry
+`Sec-Fetch-Site: same-origin`. The function strips `/api` from the path and
+writes the viewer address into `x-uid-viewer-ip`, overwriting any value the
+client sent; the sign-in limits (A8) key on it.
+
+For the CloudFront owner, per tenant (these are not applied from here):
+
+| Setting | Value |
+|---|---|
+| Path pattern | `/api/*` |
+| Origin | the API Gateway custom domain bound to the tenant's identity provider: `api.<domain>` for Ping tenants, the Entra host for Entra tenants (`apps-pingidp.csv`, `apps-entraid.csv`) |
+| Viewer protocol | HTTPS only; methods `GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE` |
+| Cache policy | managed `CachingDisabled` (`4135ea2d-6df8-44a3-9df3-4b5a84be39ad`) |
+| Origin request policy | managed `AllViewerExceptHostHeader` (`b689b0a8-53d0-40ab-baf2-68738e2966ac`): every viewer header but `Host`, all cookies, all query strings |
+| Viewer request function | `api_prefix_function_arn` |
+
+`Host` must not be forwarded: the API admits a request only when its `Host`
+equals the custom domain API Gateway saw. Open for the owner: the API stays
+reachable directly, where a caller may send its own `x-uid-viewer-ip`; that
+only chooses the caller's own rate key, never another person's.

@@ -101,3 +101,33 @@ output "function_arn" {
 output "function_name" {
   value = aws_cloudfront_function.spa_rewrite.name
 }
+
+# ---------------------------------------------------------------------------
+# The /api prefix function (C5): the same create-but-never-attach arrangement.
+# The CloudFront owner attaches it as the viewer-request function of an /api/*
+# behaviour on each tenant, with the managed cache policy CachingDisabled and
+# the managed origin request policy AllViewerExceptHostHeader, whose origin is
+# that tenant's API Gateway custom domain. See README.md.
+# ---------------------------------------------------------------------------
+
+variable "api_prefix_name" {
+  description = "Name of the /api prefix function, e.g. uid-portal-at-api-prefix. It must not exist yet."
+  type        = string
+  default     = ""
+}
+
+resource "aws_cloudfront_function" "api_prefix" {
+  count   = var.api_prefix_name == "" ? 0 : 1
+  name    = var.api_prefix_name
+  runtime = "cloudfront-js-2.0"
+  publish = var.publish
+  comment = "Strip /api and set x-uid-viewer-ip for the UID API. /api/* cache behaviours only."
+
+  # `ui/test/cloudfront/apiPrefix.test.js` executes this exact file.
+  code = file("${path.module}/api-prefix.js")
+}
+
+output "api_prefix_function_arn" {
+  description = "Give this to the CloudFront owner to attach as the viewer-request function of each tenant's /api/* behaviour."
+  value       = one(aws_cloudfront_function.api_prefix[*].arn)
+}
