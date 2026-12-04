@@ -55,6 +55,9 @@ module "stack" {
   oidc_token_type_name        = var.oidc_token_type_name
   oidc_token_type_value       = var.oidc_token_type_value
   oidc_utah_id_claim          = var.oidc_utah_id_claim
+  portal_origins              = var.portal_origins
+  bff_callback_urls           = var.bff_callback_urls
+  oidc_revocation_endpoint    = var.oidc_revocation_endpoint
   api_allowed_hosts           = var.api_allowed_hosts
   api_gateway_survivor_id     = var.api_gateway_survivor_id
 

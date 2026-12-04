@@ -304,6 +304,10 @@ locals {
     OIDC_AUDIENCE      = var.oidc_audience
     OIDC_UTAH_ID_CLAIM = var.oidc_utah_id_claim
     API_ALLOWED_HOSTS  = join(",", local.oidc_allowed_hosts)
+    # Browser session (C5c): exact origins and callbacks; empty fails closed.
+    PORTAL_ORIGINS           = join(",", var.portal_origins)
+    BFF_CALLBACK_URLS        = join(",", var.bff_callback_urls)
+    OIDC_REVOCATION_ENDPOINT = var.oidc_revocation_endpoint
 
     PORTAL_SECRET_NAME = var.portal_secret_name
     # The RDS Proxy endpoint, not the cluster endpoint. Pointing at the cluster
@@ -391,6 +395,8 @@ locals {
     "OIDC_AUDIENCE",
     "OIDC_UTAH_ID_CLAIM",
     "API_ALLOWED_HOSTS",
+    # The authorizer holds cookie requests to the CSRF origin check.
+    "PORTAL_ORIGINS",
     "PORTAL_SECRET_NAME",
     "PORTAL_DB_HOST",
     "PORTAL_DB_PORT",
@@ -1295,6 +1301,16 @@ resource "aws_lambda_layer_version" "deps" {
         local.manifest.apis.portal.authorizer.ttl == 0
       )
       error_message = "The portal authorizer identity source must be exactly the API Gateway context domainName, with ttl 0 so no decision is cached."
+    }
+
+    precondition {
+      # C5c: a sign-in may only return to a page whose origin may then use
+      # the session cookie.
+      condition = alltrue([
+        for url in var.bff_callback_urls :
+        contains(var.portal_origins, regex("^https://[^/]+", url))
+      ])
+      error_message = "Every bff_callback_urls entry must be on one of portal_origins."
     }
 
     precondition {

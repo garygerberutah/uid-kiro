@@ -650,3 +650,42 @@ variable "forms_malware_scan_role_arn" {
   type        = string
   default     = null
 }
+
+variable "portal_origins" {
+  description = "Exact https origins (scheme and host, no path) that may send cookie-authenticated requests (PORTAL_ORIGINS, C5c). Empty refuses every cookie write."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for origin in var.portal_origins :
+      can(regex("^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", origin))
+    ]) && length(var.portal_origins) == length(distinct(var.portal_origins))
+    error_message = "portal_origins must be distinct lowercase https origins with no port, path or trailing slash."
+  }
+}
+
+variable "bff_callback_urls" {
+  description = "Exact portal callback URLs a browser sign-in may return to (BFF_CALLBACK_URLS, C5c). Each must be on one of portal_origins. Empty refuses every sign-in."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for url in var.bff_callback_urls :
+      can(regex("^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9/_-]+$", url))
+    ]) && length(var.bff_callback_urls) == length(distinct(var.bff_callback_urls))
+    error_message = "bff_callback_urls must be distinct https URLs with a path and no query or fragment."
+  }
+}
+
+variable "oidc_revocation_endpoint" {
+  description = "RFC 7009 token revocation endpoint (OIDC_REVOCATION_ENDPOINT). Never derived from the issuer; empty skips IdP revocation."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.oidc_revocation_endpoint == "" || can(regex("^https://[^\\s?#]+$", var.oidc_revocation_endpoint))
+    error_message = "oidc_revocation_endpoint must be empty or an https URL with no query or fragment."
+  }
+}

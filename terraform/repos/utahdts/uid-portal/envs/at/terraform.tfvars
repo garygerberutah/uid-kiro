@@ -241,3 +241,9 @@ usage_metrics_scope = {
 function_image_uris = {
   translate_text = "705157108110.dkr.ecr.us-west-2.amazonaws.com/uid-portal-at-functions@sha256:0daa4d8be6c4b0571893998d7194f1751e091c9ee461eaace096560017b1f56d"
 }
+
+# Browser session (C5c). The portal's AT host and its sign-in callback route
+# (ui/src/routing/routeTable.js). The revocation endpoint stays empty until
+# Utah ID publishes one; logout still erases the refresh token.
+portal_origins    = ["https://insureu.uid-dev.utah.gov"]
+bff_callback_urls = ["https://insureu.uid-dev.utah.gov/login/callback"]
