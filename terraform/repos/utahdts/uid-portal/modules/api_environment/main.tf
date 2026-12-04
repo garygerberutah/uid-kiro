@@ -1443,6 +1443,14 @@ module "function" {
         for pair in each.value.routes : "${upper(pair.method)} ${pair.path}" => pair.action
       })
     } : {},
+    # A13: the routes of this function that need a fresh sign-in, as the
+    # manifest's step_up lists them (true on a single route, else actions).
+    try(each.value.step_up, false) != false ? {
+      STEP_UP_ROUTES = jsonencode(sort(can(each.value.routes) ? [
+        for pair in each.value.routes : "${upper(pair.method)} ${pair.path}"
+        if contains(each.value.step_up, pair.action)
+      ] : ["${upper(each.value.method)} ${each.value.path}"]))
+    } : {},
     # Only the Forms PDF worker invokes the translate function.
     each.key == "forms_pdf_worker" ? {
       TRANSLATE_LAMBDA_NAME = "${local.name_prefix}-translate_text"

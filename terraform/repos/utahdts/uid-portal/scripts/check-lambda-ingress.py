@@ -136,6 +136,8 @@ class ExpectedFunction:
     # (route key, invoke source ARN); route_actions is its ROUTE_ACTIONS map.
     routes: tuple[tuple[str, str], ...] = ()
     route_actions: tuple[tuple[str, str], ...] = ()
+    # The route keys the manifest's step_up marks (A13): STEP_UP_ROUTES.
+    step_up_routes: tuple[str, ...] = ()
     authentication_required: bool | None = None
     roles: tuple[str, ...] = ()
     identity_sources: tuple[str, ...] = ()
@@ -1429,6 +1431,20 @@ def _environment_contract_findings(
                     "and be absent on a single-route function",
                 )
             )
+        raw_step_up = selected.get("STEP_UP_ROUTES")
+        try:
+            actual_step_up = None if raw_step_up is None else json.loads(raw_step_up)
+        except (TypeError, ValueError):
+            actual_step_up = False
+        if actual_step_up != (list(wanted.step_up_routes) or None):
+            findings.append(
+                Finding(
+                    "route-step-up",
+                    wanted.name,
+                    "STEP_UP_ROUTES must equal the step_up routes in routes.yaml "
+                    "and be absent on a function without them",
+                )
+            )
         raw_route_hosts = selected.get("API_ALLOWED_HOSTS")
         route_hosts = (
             [item.strip() for item in raw_route_hosts.split(",") if item.strip()]
@@ -2139,6 +2155,23 @@ def build_expectations(
             actions = tuple((key, action) for key, _, action in collected)
             # The shared path below validates auth and roles once for the group.
             method, path = collected[0][0].split(" ", 1)
+        raw_step_up = route.get("step_up", False)
+        if raw_step_up is False:
+            step_up: tuple[str, ...] = ()
+        elif "routes" in route:
+            known = {action: key for key, action in actions}
+            if (
+                not isinstance(raw_step_up, list)
+                or not raw_step_up
+                or len(set(raw_step_up)) != len(raw_step_up)
+                or not set(raw_step_up) <= set(known)
+            ):
+                raise RuntimeError(f"function {function_id} has an invalid step_up")
+            step_up = tuple(sorted(known[action] for action in raw_step_up))
+        elif raw_step_up is True and method != "NONE":
+            step_up = (f"{method} {path}",)
+        else:
+            raise RuntimeError(f"function {function_id} has an invalid step_up")
         if method == "NONE":
             kind = "worker"
             source_arn = None
@@ -2187,6 +2220,7 @@ def build_expectations(
                 route_key=None if pairs else route_key,
                 routes=pairs,
                 route_actions=actions,
+                step_up_routes=step_up,
                 authentication_required=authentication_required,
                 roles=roles,
                 role_arn=role_arn,
