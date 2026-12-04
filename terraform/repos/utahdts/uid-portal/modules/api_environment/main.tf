@@ -1286,14 +1286,15 @@ resource "aws_lambda_layer_version" "deps" {
     }
 
     precondition {
+      # C5b: a cookie-only call carries no Authorization header, and a missing
+      # identity source is a 401 before the authorizer runs. With the domain
+      # alone a cached decision would serve every caller of a host, so these
+      # sources are allowed only with caching off.
       condition = (
-        length(local.manifest.apis.portal.authorizer.identity_sources) == 2 &&
-        length(setsubtract(
-          toset(["$request.header.Authorization", "$context.domainName"]),
-          toset(local.manifest.apis.portal.authorizer.identity_sources),
-        )) == 0
+        local.manifest.apis.portal.authorizer.identity_sources == ["$context.domainName"] &&
+        local.manifest.apis.portal.authorizer.ttl == 0
       )
-      error_message = "The portal authorizer identity sources must be exactly Authorization and API Gateway context domainName."
+      error_message = "The portal authorizer identity source must be exactly the API Gateway context domainName, with ttl 0 so no decision is cached."
     }
 
     precondition {
