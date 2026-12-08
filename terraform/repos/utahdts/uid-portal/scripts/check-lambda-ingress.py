@@ -102,6 +102,7 @@ _SELECTED_ENVIRONMENT_QUERY = (
     "REQUIRE_AUTHENTICATION:Environment.Variables.REQUIRE_AUTHENTICATION,"
     "REQUIRED_ROLES:Environment.Variables.REQUIRED_ROLES,"
     "ROUTE_ACTIONS:Environment.Variables.ROUTE_ACTIONS,"
+    "STEP_UP_ROUTES:Environment.Variables.STEP_UP_ROUTES,"
     "API_ROUTE_ROLES:Environment.Variables.API_ROUTE_ROLES,"
     "API_ALLOWED_HOSTS:Environment.Variables.API_ALLOWED_HOSTS,"
     "OIDC_ENTRA_CONFIG:Environment.Variables.OIDC_ENTRA_CONFIG,"
