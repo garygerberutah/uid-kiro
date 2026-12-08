@@ -106,8 +106,8 @@ HELD_TYPES = frozenset(
 EXPECTED_COUNTS = {
     "aws_apigatewayv2_api": 1,
     "aws_apigatewayv2_api_mapping": 1,
-    "aws_apigatewayv2_integration": 268,
-    "aws_apigatewayv2_route": 268,
+    "aws_apigatewayv2_integration": 271,
+    "aws_apigatewayv2_route": 271,
     "aws_apigatewayv2_stage": 1,
     "aws_lambda_function": 185,
     "aws_scheduler_schedule": 9,

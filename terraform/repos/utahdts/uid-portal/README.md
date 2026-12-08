@@ -307,9 +307,11 @@ Resolve every placeholder from the target account. In particular:
 - the portal RDS Proxy endpoint and proxy security group;
 - snapproxy and Oracle hosts/network boundaries;
 - secret names and customer-managed secret keys, when used;
-- deploy-role OIDC trust for both reusable-workflow subjects: the plan job uses
-  the repository/ref subject because it has no GitHub environment, while the
-  protected apply job uses the `at` or `prod` environment subject;
+- deploy-role OIDC trust: in AT the plan role trusts the `at` branch subject
+  and the apply role the `at` environment subject; in production every job,
+  the plan job included, runs in the protected `prod` environment, so all four
+  production roles trust only the `prod` environment subject
+  (`handoff/prod/github-deploy-roles`);
 - the SIFE buckets that already hold files, their default encryption, and every
   customer-managed bucket key in `adopted_bucket_kms_key_arns` (including a key
   policy that admits the generated runtime roles), or the bucket purpose in
