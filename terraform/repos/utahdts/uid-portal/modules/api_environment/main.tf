@@ -544,6 +544,36 @@ locals {
       data_kms_key_arns = local.storage_data_kms_key_arns["artifacts"]
       vpc_access        = true
     })
+    # DevOps-account tools (routes.yaml devops_only): the manifest plans these
+    # entries only in dev and at, so production never creates their roles.
+    feature_request = merge(local.empty_iam_profile, {
+      invokable_function_arns = ["arn:aws:lambda:${var.region}:${var.aws_account_id}:function:${local.name_prefix}-feature_request_worker"]
+      secret_arns             = local.portal_secret_arns
+      secret_kms_key_arns     = local.portal_secret_kms_key_arns
+      vpc_access              = true
+    })
+    feature_request_worker = merge(local.empty_iam_profile, {
+      # Ergo, the first rung (spec 3.5): the us. profile and the regional
+      # models it routes to. No global. profile.
+      bedrock_model_arns = concat(
+        ["arn:aws:bedrock:${var.region}:${var.aws_account_id}:inference-profile/us.amazon.ergo-1.0"],
+        [for region in ["us-east-1", "us-east-2", "us-west-1", "us-west-2"] : "arn:aws:bedrock:${region}::foundation-model/amazon.ergo-1.0"],
+      )
+      secret_arns         = local.portal_secret_arns
+      secret_kms_key_arns = local.portal_secret_kms_key_arns
+      vpc_access          = true
+    })
+    dev_cost = merge(local.empty_iam_profile, {
+      secret_arns         = local.portal_secret_arns
+      secret_kms_key_arns = local.portal_secret_kms_key_arns
+      vpc_access          = true
+    })
+    dev_cost_collector = merge(local.empty_iam_profile, {
+      read_cost_explorer  = true
+      secret_arns         = local.portal_secret_arns
+      secret_kms_key_arns = local.portal_secret_kms_key_arns
+      vpc_access          = true
+    })
     forms_pdf_worker = merge(local.empty_iam_profile, {
       # Translated PDF copies: the worker sends narrative text to the one
       # translate function by direct invocation, never through the gateway.
@@ -1482,7 +1512,8 @@ module "function" {
     # tools) carries that list; the common handler gate answers 404 anywhere
     # else, whatever roles the caller holds.
     can(each.value.environments) ? {
-      DEPLOY_ENVIRONMENTS = join(",", each.value.environments)
+      DEPLOY_ENVIRONMENTS                = join(",", each.value.environments)
+      FEATURE_REQUEST_WORKER_LAMBDA_NAME = "${local.name_prefix}-feature_request_worker"
     } : {},
     # Only a grouped function needs to know which action each of its routes
     # runs; a single-route function receives no new variable.

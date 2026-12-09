@@ -170,6 +170,7 @@ licensee_route_throttles = {
 # the infrastructure observer stays timer-free and runs only when the health
 # state machine invokes it.
 scheduled_jobs_enabled = {
+  dev_cost_collector       = true
   usage_reporter           = true
   infrastructure_probe     = false
   status_probe             = true
@@ -182,6 +183,7 @@ scheduled_jobs_enabled = {
 }
 
 scheduled_job_intervals = {
+  dev_cost_collector       = 86400
   usage_reporter           = 300
   infrastructure_probe     = 300
   status_probe             = 300

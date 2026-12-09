@@ -112,6 +112,25 @@ EXPECTED_COUNTS = {
     "aws_lambda_function": 185,
     "aws_scheduler_schedule": 9,
 }
+# The DevOps account (dev, at) also plans the routes.yaml devops_only tools:
+# three grouped route functions with sixteen routes, the interpretation
+# worker and the daily cost collector (D-097). Production plans none.
+DEVOPS_ACCOUNT_ADDITIONS = {
+    "aws_apigatewayv2_integration": 16,
+    "aws_apigatewayv2_route": 16,
+    "aws_lambda_function": 5,
+    "aws_scheduler_schedule": 1,
+}
+DEVOPS_ACCOUNT_ENVIRONMENTS = frozenset({"dev", "at"})
+
+
+def expected_counts_for(environment: str) -> dict[str, int]:
+    """The exact planned cardinality of one environment's stack."""
+    counts = dict(EXPECTED_COUNTS)
+    if environment in DEVOPS_ACCOUNT_ENVIRONMENTS:
+        for resource_type, extra in DEVOPS_ACCOUNT_ADDITIONS.items():
+            counts[resource_type] += extra
+    return counts
 # Manifest `package: image` functions. Every other planned function must be a
 # ZIP on python3.13; these must be digest-pinned images from the environment's
 # own functions repository. A test keeps this equal to the manifest.
@@ -639,9 +658,10 @@ def validate_full_stack(plan: Mapping[str, Any], environment: str) -> None:
     variables = plan.get("variables") or {}
     orchestration = variables.get("release_orchestration") or {}
     has_validator = orchestration.get("value") is not None
+    environment_counts = expected_counts_for(environment)
     expected_counts = {
-        **EXPECTED_COUNTS,
-        "aws_lambda_function": EXPECTED_COUNTS["aws_lambda_function"] + int(has_validator),
+        **environment_counts,
+        "aws_lambda_function": environment_counts["aws_lambda_function"] + int(has_validator),
         "aws_apigatewayv2_domain_name": (
             1 if config["domain_ownership"] == "managed" else 0
         ),

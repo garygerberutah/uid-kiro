@@ -45,6 +45,8 @@ variable "role_profiles" {
     }))
     invokable_function_arns = list(string)
     read_usage_metrics      = optional(bool, false)
+    read_cost_explorer      = optional(bool, false)
+    bedrock_model_arns      = optional(list(string), [])
     read_infrastructure     = optional(bool, false)
     read_application_logs   = optional(bool, false)
     write_dead_letter       = bool
@@ -63,6 +65,16 @@ variable "role_profiles" {
       ])
     ])
     error_message = "Every S3 statement must have non-empty s3:* actions and S3 ARN resources."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for profile, capabilities in var.role_profiles : [
+        for arn in capabilities.bedrock_model_arns :
+        can(regex("^arn:aws:bedrock:[a-z0-9-]+:[0-9]*:(foundation-model|inference-profile)/[A-Za-z0-9.:-]+$", arn))
+      ]
+    ]))
+    error_message = "bedrock_model_arns must name exact inference profiles or foundation models, never a wildcard."
   }
 }
 

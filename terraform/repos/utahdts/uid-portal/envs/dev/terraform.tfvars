@@ -199,6 +199,7 @@ licensee_route_throttles = {
 # emails is exactly the duplicate-email problem this migration fixes.
 # Flip these to true in the same change that stops the Beanstalk environment.
 scheduled_jobs_enabled = {
+  dev_cost_collector       = false
   usage_reporter           = false
   infrastructure_probe     = false
   status_probe             = false
@@ -211,6 +212,7 @@ scheduled_jobs_enabled = {
 }
 
 scheduled_job_intervals = {
+  dev_cost_collector       = 86400
   usage_reporter           = 300
   infrastructure_probe     = 300
   status_probe             = 300

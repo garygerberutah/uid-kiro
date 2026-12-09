@@ -63,9 +63,33 @@ APP_ROOT = Path(__file__).resolve().parents[6]
 DEFAULT_MANIFEST = APP_ROOT / "services" / "api" / "routes" / "routes.yaml"
 API_GATEWAY_PRINCIPAL = {"Service": "apigateway.amazonaws.com"}
 UID_PORTAL_FUNCTION_PREFIX = "uid-portal-"
-EXPECTED_FUNCTION_COUNT = 185
-EXPECTED_ROUTE_COUNT = 271
-EXPECTED_PROTECTED_ROUTE_COUNT = 260
+# Exact planned counts per environment. Production plans the base fleet; the
+# DevOps account (dev, at) adds the routes.yaml devops_only tool functions:
+# five functions and sixteen protected routes (D-097).
+EXPECTED_COUNTS = {
+    "prod": (185, 271, 260),
+    "at": (190, 287, 276),
+    "dev": (190, 287, 276),
+}
+EXPECTED_FUNCTION_COUNT, EXPECTED_ROUTE_COUNT, EXPECTED_PROTECTED_ROUTE_COUNT = EXPECTED_COUNTS["prod"]
+_EXPECTED_ENV = re.compile(r"^uid-portal-([a-z]+)-")
+
+
+def expected_counts(expected: Mapping[str, Any]) -> tuple[int, int, int]:
+    """The exact (functions, routes, protected routes) for the audited environment.
+
+    The environment is read from the expected function names. Mixed or unknown
+    environments use the production counts, which then fail the audit.
+    """
+    envs = set()
+    for name in expected:
+        match = _EXPECTED_ENV.match(str(name))
+        envs.add(match.group(1) if match else None)
+    if len(envs) == 1:
+        (env,) = envs
+        if env in EXPECTED_COUNTS:
+            return EXPECTED_COUNTS[env]
+    return EXPECTED_COUNTS["prod"]
 PING_ISSUER = "https://sso.mylogin.utah.gov:443/am/oauth2"
 PING_JWKS_URL = f"{PING_ISSUER}/connect/jwk_uri"
 PING_AUDIENCE = "7ZokREaGUFCgJprj3JX48Aa2tsrbsRbFwgeE"
@@ -855,6 +879,7 @@ def _route_contract_findings(
     authorizer_id: str | None,
 ) -> list[Finding]:
     findings: list[Finding] = []
+    _, EXPECTED_ROUTE_COUNT, EXPECTED_PROTECTED_ROUTE_COUNT = expected_counts(expected)
     expected_routes = {
         route_key: item
         for item in expected.values()
@@ -1329,6 +1354,7 @@ def _environment_contract_findings(
     expected_oidc_config: Mapping[str, Any] | None = None,
 ) -> list[Finding]:
     findings: list[Finding] = []
+    EXPECTED_PROTECTED_ROUTE_COUNT = expected_counts(expected)[2]
     expected_entra = expected_oidc_config["entra"] if expected_oidc_config else None
     expected_hosts = (
         expected_oidc_config["ping_hosts"] + (expected_entra["hosts"] if expected_entra else [])
@@ -1759,6 +1785,7 @@ def audit_inventory(
 ) -> list[Finding]:
     """Return every live-state violation in a normalised inventory."""
     findings: list[Finding] = []
+    EXPECTED_FUNCTION_COUNT = expected_counts(expected)[0]
 
     if len(expected) != EXPECTED_FUNCTION_COUNT:
         findings.append(
