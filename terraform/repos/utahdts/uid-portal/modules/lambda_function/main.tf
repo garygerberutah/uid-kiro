@@ -136,7 +136,7 @@ resource "aws_lambda_function" "this" {
       # 5,460 encoded characters represent at most 4,095 input bytes, leaving
       # one conservative byte below Lambda's 4 KiB aggregate limit.
       condition     = length(base64encode(jsonencode(var.environment))) <= 5460
-      error_message = "Lambda environment variables exceed the 4 KB service limit. Keep API_ROUTE_ROLES only on the authorizer and move unrelated settings out of that function's environment."
+      error_message = "Lambda environment variables exceed the 4 KB service limit. Move unrelated settings out of that function's environment; large contracts belong in the package, as the authorizer route roles are (D-110)."
     }
   }
 

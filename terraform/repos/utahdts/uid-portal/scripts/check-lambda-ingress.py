@@ -41,10 +41,7 @@ Analyzer remains necessary for account-wide identity-policy assurance.
 from __future__ import annotations
 
 import argparse
-import base64
 import copy
-import binascii
-import gzip
 import ipaddress
 import json
 import os
@@ -610,50 +607,6 @@ def _parse_expected_vpc_config_json(value: str) -> ExpectedVpcConfig:
         subnet_ids=frozenset(subnet_ids),
         security_group_ids=frozenset(security_group_ids),
     )
-
-
-def _parse_route_roles(value: Any) -> dict[str, frozenset[str]]:
-    """Parse API_ROUTE_ROLES strictly without ever including its value in errors.
-
-    Terraform stores the contract as base64-encoded gzip, because the map
-    outgrew Lambda's 4 KB environment. Decoding it here keeps this audit
-    reading the deployed value from AWS rather than trusting the manifest it
-    is supposed to be checking against.
-    """
-    if not isinstance(value, str):
-        raise ValueError("API_ROUTE_ROLES is absent")
-    try:
-        value = gzip.decompress(base64.b64decode(value, validate=True)).decode("utf-8")
-    except (binascii.Error, ValueError, OSError, EOFError) as exc:
-        raise ValueError("API_ROUTE_ROLES is not base64-encoded gzip") from exc
-
-    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        parsed: dict[str, Any] = {}
-        for key, item in pairs:
-            if key in parsed:
-                raise ValueError("API_ROUTE_ROLES contains a duplicate route key")
-            parsed[key] = item
-        return parsed
-
-    try:
-        document = json.loads(value, object_pairs_hook=unique_object)
-    except json.JSONDecodeError as exc:
-        raise ValueError("API_ROUTE_ROLES is not valid JSON") from exc
-    if not isinstance(document, Mapping):
-        raise ValueError("API_ROUTE_ROLES is not an object")
-
-    result: dict[str, frozenset[str]] = {}
-    for route_key, roles in document.items():
-        if not isinstance(route_key, str) or not route_key or route_key.strip() != route_key:
-            raise ValueError("API_ROUTE_ROLES has an invalid route key")
-        if not isinstance(roles, list):
-            raise ValueError("API_ROUTE_ROLES has a non-array role list")
-        if any(not isinstance(role, str) or not role or role.strip() != role for role in roles):
-            raise ValueError("API_ROUTE_ROLES has an invalid role")
-        if len(roles) != len(set(roles)):
-            raise ValueError("API_ROUTE_ROLES has a duplicate role")
-        result[route_key] = frozenset(roles)
-    return result
 
 
 def _integration_targets_function(value: Any, expected: ExpectedFunction) -> bool:
@@ -1495,16 +1448,18 @@ def _environment_contract_findings(
         if item.kind == "route" and item.authentication_required
         for route_key, _ in _route_pairs(item)
     }
-    try:
-        actual_roles = _parse_route_roles(selected.get("API_ROUTE_ROLES"))
-    except ValueError:
-        actual_roles = None
-    if actual_roles != protected_roles or len(protected_roles) != EXPECTED_PROTECTED_ROUTE_COUNT:
+    # D-110: the package carries the route-role contract, built from the same
+    # manifest for each environment. A variable left on the function would
+    # take precedence over it, so the deployed authorizer must not carry one.
+    if (
+        selected.get("API_ROUTE_ROLES") is not None
+        or len(protected_roles) != EXPECTED_PROTECTED_ROUTE_COUNT
+    ):
         findings.append(
             Finding(
                 "authorizer-route-roles",
                 wanted_authorizer.name,
-                "API_ROUTE_ROLES must semantically match all "
+                "API_ROUTE_ROLES must be absent; the package carries the contract for all "
                 f"{EXPECTED_PROTECTED_ROUTE_COUNT} protected routes",
             )
         )

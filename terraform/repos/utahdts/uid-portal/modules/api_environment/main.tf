@@ -251,17 +251,6 @@ locals {
     if can(r.routes)
   ]...)
 
-  api_route_roles = merge(
-    {
-      for r in local.manifest.apis.portal.routes : "${upper(r.method)} ${r.path}" => try(r.roles, local.defaults.roles)
-      if try(r.method, "NONE") != "NONE" && try(r.auth, "none") != "none"
-    },
-    {
-      for key, route in local.grouped_http_routes : route.route_key => route.roles
-      if route.auth != "none"
-    },
-  )
-
   all_functions = merge(local.route_functions, local.scheduled_functions, local.authorizer_functions)
 
   # Manifest `package: image` functions run a container image instead of the
@@ -389,15 +378,15 @@ locals {
 
   # Lambda limits the complete environment to 4 KB. The route functions need
   # the full runtime map, but the authorizer needs only identity, host and portal
-  # role-database configuration plus its route contract. Selecting those keys
-  # here prevents unrelated S3, snapproxy, Oracle and notification settings from
-  # crowding API_ROUTE_ROLES out of the authorizer environment.
+  # role-database configuration. Selecting those keys here keeps unrelated S3,
+  # snapproxy, Oracle and notification settings off the authorizer.
   #
-  # Key selection alone stopped being enough once every table gained a route per
-  # operation: the contract is about 11 KB of JSON on its own, roughly three
-  # times the whole environment budget. It is therefore stored gzipped and
-  # base64-encoded, which is about 1.8 KB. base64gzip is deterministic for a
-  # given input, so this produces no plan churn, and shared/config.py decodes it.
+  # The authorizer's route-role contract no longer travels here (D-110). Even
+  # gzipped it filled the 4 KB budget, so the package build writes it from
+  # routes.yaml to shared/route_role_contracts/<env>.json, filtered by
+  # environments exactly as local.manifest is, and the authorizer reads the
+  # file for its own UID_ENV. The ingress audit refuses an authorizer that
+  # still carries API_ROUTE_ROLES.
   portal_authorizer_environment_keys = toset([
     "UID_RUNTIME",
     "UID_ENV",
@@ -426,7 +415,6 @@ locals {
     },
     {
       OIDC_ENTRA_CONFIG           = var.oidc_entra == null ? "" : jsonencode(merge(var.oidc_entra, { hosts = local.oidc_hosts.entra }))
-      API_ROUTE_ROLES             = base64gzip(jsonencode(local.api_route_roles))
       OIDC_SCOPE_CLAIM            = var.oidc_scope_claim
       OIDC_REQUIRED_SCOPES        = join(" ", var.oidc_required_scopes)
       OIDC_AUTHORIZED_PARTY_CLAIM = var.oidc_authorized_party_claim
