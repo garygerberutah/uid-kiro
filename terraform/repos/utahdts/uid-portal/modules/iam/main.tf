@@ -364,35 +364,46 @@ resource "aws_iam_role_policy" "read_usage_metrics" {
 # DevOps development cost (AT only, docs/spec/navigation-and-feature-requests.md
 # section 4). Cost Explorer has no resource-level permissions and answers only
 # from us-east-1; the action list is read-only.
+#
+# The permissions boundary review output repeats these statements, so each
+# role's boundary admits exactly what its own policy grants.
+locals {
+  read_cost_explorer_statements = [{
+    Sid       = "ReadCostAndUsage"
+    Effect    = "Allow"
+    Action    = ["ce:GetCostAndUsage"]
+    Resource  = "*"
+    Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } }
+  }]
+  invoke_bedrock_statements = {
+    for profile, capabilities in var.role_profiles : profile => [{
+      Sid      = "InvokeNamedModels"
+      Effect   = "Allow"
+      Action   = ["bedrock:InvokeModel"]
+      Resource = capabilities.bedrock_model_arns
+    }]
+    if length(capabilities.bedrock_model_arns) > 0
+  }
+}
+
 resource "aws_iam_role_policy" "read_cost_explorer" {
   for_each = { for profile, capabilities in var.role_profiles : profile => capabilities if capabilities.read_cost_explorer }
   name     = "read-cost-explorer"
   role     = aws_iam_role.this[each.key].id
   policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "ReadCostAndUsage"
-      Effect    = "Allow"
-      Action    = ["ce:GetCostAndUsage"]
-      Resource  = "*"
-      Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } }
-    }]
+    Version   = "2012-10-17"
+    Statement = local.read_cost_explorer_statements
   })
 }
 
 # Page edit request interpretation: only the named inference profiles and the
 # foundation models they route to, never a wildcard model.
 resource "aws_iam_role_policy" "invoke_bedrock_models" {
-  for_each = { for profile, capabilities in var.role_profiles : profile => capabilities if length(capabilities.bedrock_model_arns) > 0 }
+  for_each = local.invoke_bedrock_statements
   name     = "invoke-bedrock-models"
   role     = aws_iam_role.this[each.key].id
   policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid      = "InvokeNamedModels"
-      Effect   = "Allow"
-      Action   = ["bedrock:InvokeModel"]
-      Resource = each.value.bedrock_model_arns
-    }]
+    Version   = "2012-10-17"
+    Statement = each.value
   })
 }

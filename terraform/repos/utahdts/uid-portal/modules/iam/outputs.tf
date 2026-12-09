@@ -36,6 +36,8 @@ output "permissions_boundary_review" {
           var.role_profiles[profile].read_application_logs ? local.read_application_logs_statements : [],
           var.role_profiles[profile].read_usage_metrics ? local.read_usage_metrics_statements : [],
           var.role_profiles[profile].read_infrastructure ? local.read_infrastructure_statements : [],
+          var.role_profiles[profile].read_cost_explorer ? local.read_cost_explorer_statements : [],
+          lookup(local.invoke_bedrock_statements, profile, []),
         )
       })
     }
