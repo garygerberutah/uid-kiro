@@ -239,7 +239,7 @@ usage_metrics_scope = {
 # it only to create the function; deploy_lambda_code.py --image-function owns
 # later image versions.
 function_image_uris = {
-  translate_text = "705157108110.dkr.ecr.us-west-2.amazonaws.com/uid-portal-at-functions@sha256:0daa4d8be6c4b0571893998d7194f1751e091c9ee461eaace096560017b1f56d"
+  translate_text = "705157108110.dkr.ecr.us-west-2.amazonaws.com/uid-portal-at-functions@sha256:d2be9362e3e1cda1ef15fe5ed4d03ea2daf987724f7f6f983a5867acd9715205"
 }
 
 # Browser session (C5c). The portal's AT host and its sign-in callback route
