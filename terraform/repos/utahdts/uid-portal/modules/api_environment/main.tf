@@ -161,7 +161,22 @@ locals {
     "uid-portal-prod-licensee",
   ])
 
-  manifest = yamldecode(file("${path.root}/../../../../../../../services/api/routes/routes.yaml"))
+  manifest_source = yamldecode(file("${path.root}/../../../../../../../services/api/routes/routes.yaml"))
+
+  # `environments` limits an entry to some environments (AT-only tools such as
+  # page edit requests). Absent means every environment. Everything below reads
+  # only this environment's entries, so an AT-only route or worker is never
+  # planned in production. shared/manifest.py for_environment is the same rule.
+  manifest_environments = toset(["dev", "at", "prod"])
+  manifest_entries      = concat(flatten([for api in values(local.manifest_source.apis) : api.routes]), local.manifest_source.scheduled)
+  manifest = merge(local.manifest_source, {
+    apis = {
+      for api_name, api in local.manifest_source.apis : api_name => merge(api, {
+        routes = [for r in api.routes : r if contains(try(r.environments, tolist(local.manifest_environments)), var.env_name)]
+      })
+    }
+    scheduled = [for s in local.manifest_source.scheduled : s if contains(try(s.environments, tolist(local.manifest_environments)), var.env_name)]
+  })
 
   # One app label per line. These files are the only provider-to-host mapping.
   oidc_apps = {
@@ -1287,6 +1302,16 @@ resource "aws_lambda_layer_version" "deps" {
     }
 
     precondition {
+      condition = alltrue([
+        for entry in local.manifest_entries :
+        try(length(entry.environments) > 0 && length(setsubtract(toset(entry.environments), local.manifest_environments)) == 0, !can(entry.environments))
+        ]) && alltrue([
+        for api in values(local.manifest_source.apis) : !can(api.authorizer.environments)
+      ])
+      error_message = "A routes.yaml environments list must be a non-empty subset of dev, at and prod, and an authorizer serves every environment."
+    }
+
+    precondition {
       condition     = length(keys(local.manifest.apis)) == 1 && contains(keys(local.manifest.apis), "portal")
       error_message = "routes.yaml must declare exactly one API named portal; every HTTP route is maintained by the single module.portal_api instance."
     }
@@ -1453,6 +1478,12 @@ module "function" {
       REQUIRED_ROLES         = join(",", try(each.value.roles, local.defaults.roles))
       REQUIRE_AUTHENTICATION = tostring(try(each.value.auth, "none") != "none")
     },
+    # An entry the manifest limits to some environments (the DevOps-account
+    # tools) carries that list; the common handler gate answers 404 anywhere
+    # else, whatever roles the caller holds.
+    can(each.value.environments) ? {
+      DEPLOY_ENVIRONMENTS = join(",", each.value.environments)
+    } : {},
     # Only a grouped function needs to know which action each of its routes
     # runs; a single-route function receives no new variable.
     can(each.value.routes) ? {

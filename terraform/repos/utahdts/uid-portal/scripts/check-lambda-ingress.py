@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 import binascii
 import gzip
 import ipaddress
@@ -178,7 +179,9 @@ _SDK_LAMBDA_OPERATIONS: dict[str, tuple[str, dict[str, str], str | None]] = {
     "list-functions": ("list_functions", {}, "Functions"),
     "list-aliases": ("list_aliases", {"--function-name": "FunctionName"}, "Aliases"),
     "list-versions-by-function": (
-        "list_versions_by_function", {"--function-name": "FunctionName"}, "Versions",
+        "list_versions_by_function",
+        {"--function-name": "FunctionName"},
+        "Versions",
     ),
     "list-function-url-configs": (
         "list_function_url_configs",
@@ -495,11 +498,9 @@ def _permission_findings(
                 f"AWS:SourceArn must be exactly {expected.source_arn}",
             )
         )
-    if (
-        expected.source_account is not None
-        and _source_account_conditions(statement)
-        != [("StringEquals", {expected.source_account})]
-    ):
+    if expected.source_account is not None and _source_account_conditions(statement) != [
+        ("StringEquals", {expected.source_account})
+    ]:
         out.append(
             Finding(
                 "permission-source-account",
@@ -522,10 +523,7 @@ def _valid_hostname(value: str) -> bool:
         return False
     labels = value.split(".")
     return bool(labels) and all(
-        label
-        and len(label) <= 63
-        and _HOST_LABEL.fullmatch(label) is not None
-        for label in labels
+        label and len(label) <= 63 and _HOST_LABEL.fullmatch(label) is not None for label in labels
     )
 
 
@@ -554,9 +552,7 @@ def _parse_expected_vpc_config_json(value: str) -> ExpectedVpcConfig:
     if not isinstance(vpc_id, str) or _VPC_ID.fullmatch(vpc_id) is None:
         raise ValueError("expected VPC configuration has an invalid vpc_id")
     if not isinstance(vpc_ipv4_cidr, str):
-        raise ValueError(
-            "expected VPC configuration has an invalid canonical vpc_ipv4_cidr"
-        )
+        raise ValueError("expected VPC configuration has an invalid canonical vpc_ipv4_cidr")
     try:
         vpc_network = ipaddress.ip_network(vpc_ipv4_cidr, strict=True)
     except (TypeError, ValueError) as exc:
@@ -564,21 +560,16 @@ def _parse_expected_vpc_config_json(value: str) -> ExpectedVpcConfig:
             "expected VPC configuration has an invalid canonical vpc_ipv4_cidr"
         ) from exc
     if vpc_network.version != 4:
-        raise ValueError(
-            "expected VPC configuration has an invalid canonical vpc_ipv4_cidr"
-        )
+        raise ValueError("expected VPC configuration has an invalid canonical vpc_ipv4_cidr")
     if (
         not isinstance(subnet_ids, list)
         or len(subnet_ids) < 2
         or any(
-            not isinstance(item, str) or _SUBNET_ID.fullmatch(item) is None
-            for item in subnet_ids
+            not isinstance(item, str) or _SUBNET_ID.fullmatch(item) is None for item in subnet_ids
         )
         or len(subnet_ids) != len(set(subnet_ids))
     ):
-        raise ValueError(
-            "expected VPC configuration must have at least two unique subnet ids"
-        )
+        raise ValueError("expected VPC configuration must have at least two unique subnet ids")
     if (
         not isinstance(security_group_ids, list)
         or not security_group_ids
@@ -588,9 +579,7 @@ def _parse_expected_vpc_config_json(value: str) -> ExpectedVpcConfig:
         )
         or len(security_group_ids) != len(set(security_group_ids))
     ):
-        raise ValueError(
-            "expected VPC configuration must have unique security group ids"
-        )
+        raise ValueError("expected VPC configuration must have unique security group ids")
     return ExpectedVpcConfig(
         vpc_id=vpc_id,
         vpc_ipv4_cidr=str(vpc_network),
@@ -631,18 +620,11 @@ def _parse_route_roles(value: Any) -> dict[str, frozenset[str]]:
 
     result: dict[str, frozenset[str]] = {}
     for route_key, roles in document.items():
-        if (
-            not isinstance(route_key, str)
-            or not route_key
-            or route_key.strip() != route_key
-        ):
+        if not isinstance(route_key, str) or not route_key or route_key.strip() != route_key:
             raise ValueError("API_ROUTE_ROLES has an invalid route key")
         if not isinstance(roles, list):
             raise ValueError("API_ROUTE_ROLES has a non-array role list")
-        if any(
-            not isinstance(role, str) or not role or role.strip() != role
-            for role in roles
-        ):
+        if any(not isinstance(role, str) or not role or role.strip() != role for role in roles):
             raise ValueError("API_ROUTE_ROLES has an invalid role")
         if len(roles) != len(set(roles)):
             raise ValueError("API_ROUTE_ROLES has a duplicate role")
@@ -684,17 +666,17 @@ def _custom_domain_findings(
         ]
 
     domain_names = sorted(raw_domain_names)
-    matching_domain_names = [
-        name for name in domain_names if name == allowed_host
-    ]
+    matching_domain_names = [name for name in domain_names if name == allowed_host]
     domain_inventory_matches = (
         domain_names == [allowed_host]
         if enforce_account_singleton
         else matching_domain_names == [allowed_host]
     )
     if not domain_inventory_matches:
-        if allow_absent and not matching_domain_names and (
-            not enforce_account_singleton or not domain_names
+        if (
+            allow_absent
+            and not matching_domain_names
+            and (not enforce_account_singleton or not domain_names)
         ):
             return []
         scope = "the account and Region" if enforce_account_singleton else "this API"
@@ -720,9 +702,7 @@ def _custom_domain_findings(
             )
         ]
     matching_configurations = [
-        domain
-        for domain in raw_domain_configurations
-        if domain.get("DomainName") == allowed_host
+        domain for domain in raw_domain_configurations if domain.get("DomainName") == allowed_host
     ]
     endpoint_configurations = (
         matching_configurations[0].get("DomainNameConfigurations")
@@ -777,11 +757,7 @@ def _custom_domain_findings(
     relevant_mappings = (
         raw_mappings
         if enforce_account_singleton
-        else [
-            mapping
-            for mapping in raw_mappings
-            if mapping.get("DomainName") == allowed_host
-        ]
+        else [mapping for mapping in raw_mappings if mapping.get("DomainName") == allowed_host]
     )
     if allow_absent and not relevant_mappings:
         return []
@@ -815,9 +791,7 @@ def _gateway_boundary_findings(
     api_id = str(inventory.get("api_id") or "api")
     api = inventory.get("api")
     if not isinstance(api, Mapping):
-        findings.append(
-            Finding("api-configuration", api_id, "the supplied API could not be read")
-        )
+        findings.append(Finding("api-configuration", api_id, "the supplied API could not be read"))
     else:
         if api.get("ApiId") != inventory.get("api_id"):
             findings.append(
@@ -828,9 +802,7 @@ def _gateway_boundary_findings(
                 )
             )
         if api.get("ProtocolType") != "HTTP":
-            findings.append(
-                Finding("api-protocol", api_id, "the surviving API must be HTTP")
-            )
+            findings.append(Finding("api-protocol", api_id, "the surviving API must be HTTP"))
         if api.get("DisableExecuteApiEndpoint") is not True:
             findings.append(
                 Finding(
@@ -890,9 +862,7 @@ def _route_contract_findings(
         for route_key, _ in _route_pairs(item)
     }
     protected_routes = {
-        key: item
-        for key, item in expected_routes.items()
-        if item.authentication_required
+        key: item for key, item in expected_routes.items() if item.authentication_required
     }
     if len(expected_routes) != EXPECTED_ROUTE_COUNT:
         findings.append(
@@ -963,10 +933,7 @@ def _route_contract_findings(
     integrations: dict[str, Mapping[str, Any]] = {}
     malformed_integrations = 0
     for item in integration_items:
-        if (
-            not isinstance(item, Mapping)
-            or not isinstance(item.get("IntegrationId"), str)
-        ):
+        if not isinstance(item, Mapping) or not isinstance(item.get("IntegrationId"), str):
             malformed_integrations += 1
             continue
         integration_id = str(item["IntegrationId"])
@@ -979,8 +946,7 @@ def _route_contract_findings(
             Finding(
                 "api-integration-inventory",
                 str(inventory.get("api_id") or "api"),
-                f"found {malformed_integrations} malformed or duplicate "
-                "integration record(s)",
+                f"found {malformed_integrations} malformed or duplicate integration record(s)",
             )
         )
     if len(integration_items) != EXPECTED_ROUTE_COUNT:
@@ -1026,9 +992,9 @@ def _route_contract_findings(
                         "protected route must use CUSTOM with only portal_jwt",
                     )
                 )
-        elif (
-            route.get("AuthorizationType") != "NONE"
-            or route.get("AuthorizerId") not in (None, "")
+        elif route.get("AuthorizationType") != "NONE" or route.get("AuthorizerId") not in (
+            None,
+            "",
         ):
             findings.append(
                 Finding(
@@ -1050,9 +1016,7 @@ def _route_contract_findings(
             continue
         integration_id = target.removeprefix("integrations/")
         if not integration_id or "/" in integration_id:
-            findings.append(
-                Finding("route-target", route_key, "route target is malformed")
-            )
+            findings.append(Finding("route-target", route_key, "route target is malformed"))
             continue
         integration = integrations.get(integration_id)
         if integration is None:
@@ -1260,8 +1224,7 @@ def _vpc_configuration_findings(
         subnet_ids = actual.get("SubnetIds")
         actual_subnets = (
             frozenset(subnet_ids)
-            if isinstance(subnet_ids, list)
-            and all(isinstance(item, str) for item in subnet_ids)
+            if isinstance(subnet_ids, list) and all(isinstance(item, str) for item in subnet_ids)
             else None
         )
         if actual_subnets != expected_vpc_config.subnet_ids:
@@ -1285,8 +1248,7 @@ def _vpc_configuration_findings(
                 Finding(
                     "function-vpc-security-groups",
                     wanted.name,
-                    "function security-group set does not match the canonical "
-                    "Terraform output",
+                    "function security-group set does not match the canonical Terraform output",
                 )
             )
         if actual.get("Ipv6AllowedForDualStack") is not False:
@@ -1301,7 +1263,11 @@ def _vpc_configuration_findings(
 
 
 def parse_oidc_host_config(
-    raw: str, *, env_name: str, allowed_host: str, app_root: Path = APP_ROOT,
+    raw: str,
+    *,
+    env_name: str,
+    allowed_host: str,
+    app_root: Path = APP_ROOT,
 ) -> dict[str, Any]:
     """Bind non-secret Terraform output to the reviewed app assignment files."""
     try:
@@ -1317,9 +1283,8 @@ def parse_oidc_host_config(
         if any(byte != 10 and not 32 <= byte <= 126 for byte in content):
             raise RuntimeError("OIDC app files must contain printable ASCII and LF")
         labels = [line for line in content.decode("ascii").split("\n") if line]
-        if (
-            len(labels) != len(set(labels))
-            or any(len(label) > 63 or not _HOST_LABEL.fullmatch(label) for label in labels)
+        if len(labels) != len(set(labels)) or any(
+            len(label) > 63 or not _HOST_LABEL.fullmatch(label) for label in labels
         ):
             raise RuntimeError("OIDC app files require unique lowercase DNS labels")
         assignments[provider] = [f"{label}.{suffix}" for label in labels]
@@ -1343,8 +1308,12 @@ def parse_oidc_host_config(
     if not isinstance(audience, str) or not audience or any(c.isspace() for c in audience):
         raise RuntimeError("Entra API audience is missing or malformed")
     if (
-        not isinstance(scopes, list) or not scopes
-        or not all(isinstance(scope, str) and scope and not any(c.isspace() for c in scope) for scope in scopes)
+        not isinstance(scopes, list)
+        or not scopes
+        or not all(
+            isinstance(scope, str) and scope and not any(c.isspace() for c in scope)
+            for scope in scopes
+        )
         or len(scopes) != len(set(scopes))
         or set(scopes) & {"openid", "profile", "email", "offline_access"}
     ):
@@ -1363,7 +1332,8 @@ def _environment_contract_findings(
     expected_entra = expected_oidc_config["entra"] if expected_oidc_config else None
     expected_hosts = (
         expected_oidc_config["ping_hosts"] + (expected_entra["hosts"] if expected_entra else [])
-        if expected_oidc_config else [allowed_host]
+        if expected_oidc_config
+        else [allowed_host]
     )
     functions = inventory.get("functions") or {}
     if not isinstance(functions, Mapping):
@@ -1399,9 +1369,7 @@ def _environment_contract_findings(
                     "DEV_AUTH_BYPASS must be absent or false on the function",
                 )
             )
-        expected_authentication = (
-            "true" if wanted.authentication_required else "false"
-        )
+        expected_authentication = "true" if wanted.authentication_required else "false"
         if selected.get("REQUIRE_AUTHENTICATION") != expected_authentication:
             findings.append(
                 Finding(
@@ -1461,17 +1429,13 @@ def _environment_contract_findings(
                 )
             )
 
-    expected_authorizers = [
-        item for item in expected.values() if item.kind == "authorizer"
-    ]
+    expected_authorizers = [item for item in expected.values() if item.kind == "authorizer"]
     if len(expected_authorizers) != 1:
         return findings
     wanted_authorizer = expected_authorizers[0]
     raw_authorizer = functions.get(wanted_authorizer.name)
     selected = (
-        raw_authorizer.get("selected_environment")
-        if isinstance(raw_authorizer, Mapping)
-        else None
+        raw_authorizer.get("selected_environment") if isinstance(raw_authorizer, Mapping) else None
     )
     if not isinstance(selected, Mapping):
         findings.append(
@@ -1540,10 +1504,13 @@ def _environment_contract_findings(
     except (ValueError, TypeError):
         actual_entra = "invalid"
     if actual_entra != expected_entra or (expected_entra is None and raw_entra not in (None, "")):
-        findings.append(Finding(
-            "authorizer-entra-config", wanted_authorizer.name,
-            "OIDC_ENTRA_CONFIG must exactly match the reviewed deployment contract",
-        ))
+        findings.append(
+            Finding(
+                "authorizer-entra-config",
+                wanted_authorizer.name,
+                "OIDC_ENTRA_CONFIG must exactly match the reviewed deployment contract",
+            )
+        )
 
     # These checks intentionally inspect only the authorizer. Route Lambdas do
     # not consume the access-token contract, and duplicating it there would
@@ -1557,8 +1524,7 @@ def _environment_contract_findings(
         (
             "authorizer-oidc-jwks",
             selected.get("OIDC_JWKS_URL") in ("", PING_JWKS_URL),
-            "OIDC_JWKS_URL must be empty (derive it from Ping) or the exact "
-            "approved Ping JWKS URL",
+            "OIDC_JWKS_URL must be empty (derive it from Ping) or the exact approved Ping JWKS URL",
         ),
         (
             "authorizer-oidc-audience",
@@ -1585,20 +1551,17 @@ def _environment_contract_findings(
         ),
         (
             "authorizer-oidc-required-scopes",
-            len(scopes) == len(PING_REQUIRED_SCOPES)
-            and frozenset(scopes) == PING_REQUIRED_SCOPES,
+            len(scopes) == len(PING_REQUIRED_SCOPES) and frozenset(scopes) == PING_REQUIRED_SCOPES,
             "OIDC_REQUIRED_SCOPES must exactly match the approved Ping scope set",
         ),
         (
             "authorizer-oidc-authorized-party-claim",
-            selected.get("OIDC_AUTHORIZED_PARTY_CLAIM")
-            == PING_AUTHORIZED_PARTY_CLAIM,
+            selected.get("OIDC_AUTHORIZED_PARTY_CLAIM") == PING_AUTHORIZED_PARTY_CLAIM,
             "OIDC_AUTHORIZED_PARTY_CLAIM must exactly match the approved Ping claim",
         ),
         (
             "authorizer-oidc-authorized-party-value",
-            selected.get("OIDC_AUTHORIZED_PARTY_VALUE")
-            == PING_AUTHORIZED_PARTY_VALUE,
+            selected.get("OIDC_AUTHORIZED_PARTY_VALUE") == PING_AUTHORIZED_PARTY_VALUE,
             "OIDC_AUTHORIZED_PARTY_VALUE must exactly match the approved Ping client",
         ),
         (
@@ -1663,12 +1626,12 @@ def audit_api_cardinality(
     # supplies a survivor, require exactly that one live resource instead.
     acceptable_counts = {1} if expected_survivor else {0}
     if len(managed_apis) not in acceptable_counts:
-        rendered = ", ".join(
-            sorted(
-                f"{api.get('ApiId', '?')}:{api.get('Name', '?')}"
-                for api in managed_apis
+        rendered = (
+            ", ".join(
+                sorted(f"{api.get('ApiId', '?')}:{api.get('Name', '?')}" for api in managed_apis)
             )
-        ) or "none"
+            or "none"
+        )
         expectation = "exactly one" if acceptable_counts == {1} else "zero"
         return [
             Finding(
@@ -1683,12 +1646,8 @@ def audit_api_cardinality(
         return []
 
     survivor = managed_apis[0]
-    if (
-        expected_api_id is not None
-        and survivor.get("ApiId") != expected_api_id
-    ) or (
-        expected_api_name is not None
-        and survivor.get("Name") != expected_api_name
+    if (expected_api_id is not None and survivor.get("ApiId") != expected_api_id) or (
+        expected_api_name is not None and survivor.get("Name") != expected_api_name
     ):
         return [
             Finding(
@@ -1806,8 +1765,7 @@ def audit_inventory(
             Finding(
                 "manifest-function-count",
                 "routes.yaml",
-                f"expected exactly {EXPECTED_FUNCTION_COUNT} functions; "
-                f"found {len(expected)}",
+                f"expected exactly {EXPECTED_FUNCTION_COUNT} functions; found {len(expected)}",
             )
         )
 
@@ -1829,9 +1787,11 @@ def audit_inventory(
     all_expected = dict(expected)
     if release_validator is not None:
         all_expected[release_validator.name] = release_validator
-        findings.extend(release_validator_findings(
-            release_validator, inventory, expected_vpc_config=expected_vpc_config
-        ))
+        findings.extend(
+            release_validator_findings(
+                release_validator, inventory, expected_vpc_config=expected_vpc_config
+            )
+        )
     actual_names = set(str(name) for name in functions)
     expected_names = set(all_expected)
     for name in sorted(expected_names - actual_names):
@@ -1892,8 +1852,7 @@ def audit_inventory(
                         Finding(
                             "unexpected-function-policy",
                             name,
-                            f"found {count} resource-policy statement(s) on an "
-                            "unexpected function",
+                            f"found {count} resource-policy statement(s) on an unexpected function",
                         )
                     )
 
@@ -1901,7 +1860,8 @@ def audit_inventory(
     if not isinstance(authorizers, list):
         authorizers = []
     matching_authorizers = [
-        item for item in authorizers
+        item
+        for item in authorizers
         if isinstance(item, Mapping) and item.get("Name") == authorizer_name
     ]
     if len(authorizers) != 1 or len(matching_authorizers) != 1:
@@ -2022,9 +1982,7 @@ def audit_inventory(
         if not isinstance(group, Mapping):
             continue
         group_name = str(
-            group.get("TargetGroupName")
-            or group.get("TargetGroupArn")
-            or "target-group"
+            group.get("TargetGroupName") or group.get("TargetGroupArn") or "target-group"
         )
         targets = group.get("Targets") or []
         matching_targets = sorted(
@@ -2056,6 +2014,33 @@ def _load_manifest(path: Path) -> dict[str, Any]:
     return value
 
 
+def manifest_for_environment(manifest: Mapping[str, Any], env_name: str) -> dict[str, Any]:
+    """Keep only the entries this environment deploys.
+
+    `environments` limits an entry (AT-only page edit requests); absent means
+    every environment. Same rule as services/api/shared/manifest.py and the
+    api_environment Terraform module, so the audit expects exactly what was
+    planned.
+    """
+    result = copy.deepcopy(dict(manifest))
+    for api in (result.get("apis") or {}).values():
+        if isinstance(api, dict) and isinstance(api.get("routes"), list):
+            api["routes"] = [
+                entry
+                for entry in api["routes"]
+                if not isinstance(entry, Mapping)
+                or env_name in (entry.get("environments") or [env_name])
+            ]
+    if isinstance(result.get("scheduled"), list):
+        result["scheduled"] = [
+            entry
+            for entry in result["scheduled"]
+            if not isinstance(entry, Mapping)
+            or env_name in (entry.get("environments") or [env_name])
+        ]
+    return result
+
+
 def build_expectations(
     manifest: Mapping[str, Any],
     *,
@@ -2081,14 +2066,10 @@ def build_expectations(
 
     def add_expected(item: ExpectedFunction) -> None:
         if item.name in expected:
-            raise RuntimeError(
-                f"manifest function name {item.name!r} is declared more than once"
-            )
+            raise RuntimeError(f"manifest function name {item.name!r} is declared more than once")
         expected[item.name] = item
 
-    def runtime_contract(
-        definition: Mapping[str, Any], function_id: str
-    ) -> tuple[str, str]:
+    def runtime_contract(definition: Mapping[str, Any], function_id: str) -> tuple[str, str]:
         profile = definition.get("iam_profile")
         handler = definition.get("handler")
         if not isinstance(profile, str) or not profile:
@@ -2127,8 +2108,7 @@ def build_expectations(
             for pair in grouped:
                 if not isinstance(pair, Mapping) or set(pair) != {"method", "path", "action"}:
                     raise RuntimeError(
-                        f"grouped function {function_id} routes hold method, path "
-                        "and action only"
+                        f"grouped function {function_id} routes hold method, path and action only"
                     )
                 pair_method, pair_path = str(pair["method"]).upper(), pair["path"]
                 action = pair["action"]
@@ -2190,9 +2170,7 @@ def build_expectations(
             if (
                 not isinstance(raw_roles, list)
                 or any(
-                    not isinstance(role, str)
-                    or not role
-                    or role.strip() != role
+                    not isinstance(role, str) or not role or role.strip() != role
                     for role in raw_roles
                 )
                 or len(raw_roles) != len(set(raw_roles))
@@ -2239,10 +2217,7 @@ def build_expectations(
     raw_identity_sources = authorizer.get("identity_sources") or []
     if (
         not isinstance(raw_identity_sources, list)
-        or any(
-            not isinstance(source, str) or not source
-            for source in raw_identity_sources
-        )
+        or any(not isinstance(source, str) or not source for source in raw_identity_sources)
         or len(raw_identity_sources) != len(set(raw_identity_sources))
     ):
         raise RuntimeError("portal authorizer identity sources are malformed")
@@ -2259,11 +2234,7 @@ def build_expectations(
             name=name,
             kind="authorizer",
             function_arn=function_arn,
-            source_arn=(
-                f"{execution_arn}/authorizers/{authorizer_id}"
-                if authorizer_id
-                else None
-            ),
+            source_arn=(f"{execution_arn}/authorizers/{authorizer_id}" if authorizer_id else None),
             source_account=account_id,
             integration_uri=(
                 f"arn:aws:apigateway:{region}:lambda:path/2015-03-31/functions/"
@@ -2358,9 +2329,7 @@ def _collect_apis(cli: AwsCli) -> list[dict[str, Any]]:
         api = dict(item)
         if not isinstance(api.get("Tags"), Mapping):
             resource_arn = f"arn:aws:apigateway:{cli.region}::/apis/{api['ApiId']}"
-            tags_result = cli.json(
-                "apigatewayv2", "get-tags", "--resource-arn", resource_arn
-            ) or {}
+            tags_result = cli.json("apigatewayv2", "get-tags", "--resource-arn", resource_arn) or {}
             api["Tags"] = tags_result.get("Tags") or {}
         apis.append(api)
     return apis
@@ -2388,8 +2357,7 @@ def _collect_custom_domains(
         domain_names.append(domain_name)
         raw_configurations = domain.get("DomainNameConfigurations")
         if not isinstance(raw_configurations, list) or any(
-            not isinstance(configuration, Mapping)
-            for configuration in raw_configurations
+            not isinstance(configuration, Mapping) for configuration in raw_configurations
         ):
             raise RuntimeError(
                 f"API Gateway returned malformed endpoint configuration for {domain_name}"
@@ -2416,9 +2384,7 @@ def _collect_custom_domains(
                     continue
                 description = resource.get("ResourceDescription")
                 encoded_properties = (
-                    description.get("Properties")
-                    if isinstance(description, Mapping)
-                    else None
+                    description.get("Properties") if isinstance(description, Mapping) else None
                 )
                 if not isinstance(encoded_properties, str):
                     raise RuntimeError(
@@ -2442,9 +2408,7 @@ def _collect_custom_domains(
                 "RoutingMode": routing_mode,
                 "DomainNameConfigurations": [
                     {
-                        "ApiGatewayDomainName": configuration.get(
-                            "ApiGatewayDomainName"
-                        ),
+                        "ApiGatewayDomainName": configuration.get("ApiGatewayDomainName"),
                         "CertificateArn": configuration.get("CertificateArn"),
                         "DomainNameStatus": configuration.get("DomainNameStatus"),
                         "EndpointType": configuration.get("EndpointType"),
@@ -2455,19 +2419,20 @@ def _collect_custom_domains(
                 ],
             }
         )
-        mappings = cli.json(
-            "apigatewayv2",
-            "get-api-mappings",
-            "--domain-name",
-            domain_name,
-        ) or {}
+        mappings = (
+            cli.json(
+                "apigatewayv2",
+                "get-api-mappings",
+                "--domain-name",
+                domain_name,
+            )
+            or {}
+        )
         mapping_items = mappings.get("Items")
         if not isinstance(mapping_items, list) or any(
             not isinstance(mapping, Mapping) for mapping in mapping_items
         ):
-            raise RuntimeError(
-                f"API Gateway returned malformed mappings for {domain_name}"
-            )
+            raise RuntimeError(f"API Gateway returned malformed mappings for {domain_name}")
         api_mappings.extend(
             {
                 "DomainName": domain_name,
@@ -2483,9 +2448,7 @@ def _collect_custom_domains(
 
 def collect_cardinality_inventory(cli: AwsCli) -> dict[str, Any]:
     identity = cli.json("sts", "get-caller-identity") or {}
-    api_domain_names, api_mappings, api_domain_configurations = (
-        _collect_custom_domains(cli)
-    )
+    api_domain_names, api_mappings, api_domain_configurations = _collect_custom_domains(cli)
     return {
         "account_id": identity.get("Account"),
         "caller_arn": identity.get("Arn"),
@@ -2502,9 +2465,7 @@ def _managed_function_summaries(result: Mapping[str, Any]) -> list[Mapping[str, 
         item
         for item in result.get("Functions") or []
         if isinstance(item, Mapping)
-        and str(item.get("FunctionName") or "").startswith(
-            UID_PORTAL_FUNCTION_PREFIX
-        )
+        and str(item.get("FunctionName") or "").startswith(UID_PORTAL_FUNCTION_PREFIX)
     ]
 
 
@@ -2521,13 +2482,9 @@ def collect_inventory(
     api = cli.json("apigatewayv2", "get-api", "--api-id", api_id) or {}
     authorizers = cli.json("apigatewayv2", "get-authorizers", "--api-id", api_id) or {}
     routes = cli.json("apigatewayv2", "get-routes", "--api-id", api_id) or {}
-    integrations = cli.json(
-        "apigatewayv2", "get-integrations", "--api-id", api_id
-    ) or {}
+    integrations = cli.json("apigatewayv2", "get-integrations", "--api-id", api_id) or {}
     stages = cli.json("apigatewayv2", "get-stages", "--api-id", api_id) or {}
-    api_domain_names, api_mappings, api_domain_configurations = (
-        _collect_custom_domains(cli)
-    )
+    api_domain_names, api_mappings, api_domain_configurations = _collect_custom_domains(cli)
 
     functions: dict[str, Any] = {}
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -2586,9 +2543,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--env", required=True, dest="env_name", help="UID environment, e.g. at")
     parser.add_argument("--api-id", help="the surviving API Gateway HTTP API id")
-    parser.add_argument(
-        "--api-name", help="the one approved API Gateway display name"
-    )
+    parser.add_argument("--api-name", help="the one approved API Gateway display name")
     parser.add_argument(
         "--allowed-host",
         help="required exact API custom-domain hostname",
@@ -2633,9 +2588,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     if args.api_id is not None and not _API_ID.fullmatch(args.api_id):
         print("--api-id must be a 10-character lower-case API Gateway id", file=sys.stderr)
         return 2
-    if args.api_name is not None and (
-        not args.api_name or args.api_name.strip() != args.api_name
-    ):
+    if args.api_name is not None and (not args.api_name or args.api_name.strip() != args.api_name):
         print("--api-name must be a non-empty API Gateway display name", file=sys.stderr)
         return 2
     if not _REGION.fullmatch(args.region):
@@ -2656,8 +2609,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             return 2
         if args.allowed_host is None or not _valid_hostname(args.allowed_host):
             print(
-                "--cardinality-only requires --allowed-host as one exact "
-                "lower-case DNS hostname",
+                "--cardinality-only requires --allowed-host as one exact lower-case DNS hostname",
                 file=sys.stderr,
             )
             return 2
@@ -2692,9 +2644,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             "managedApiCount": len(_managed_apis(inventory, args.api_name)),
             "customDomainCount": len(inventory.get("api_domain_names") or []),
             "customDomains": inventory.get("api_domain_names") or [],
-            "customDomainConfigurations": (
-                inventory.get("api_domain_configurations") or []
-            ),
+            "customDomainConfigurations": (inventory.get("api_domain_configurations") or []),
             "apiMappings": inventory.get("api_mappings") or [],
             "findings": [asdict(finding) for finding in findings],
             "limitation": IDENTITY_POLICY_LIMITATION,
@@ -2733,25 +2683,25 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
         return 2
     try:
-        expected_vpc_config = _parse_expected_vpc_config_json(
-            args.expected_vpc_config_json
-        )
+        expected_vpc_config = _parse_expected_vpc_config_json(args.expected_vpc_config_json)
     except ValueError as exc:
         print(f"--expected-vpc-config-json: {exc}", file=sys.stderr)
         return 2
 
     prefix = f"uid-portal-{args.env_name}-"
     try:
-        manifest = _load_manifest(args.manifest)
+        manifest = manifest_for_environment(_load_manifest(args.manifest), args.env_name)
         expected_oidc_config = (
             parse_oidc_host_config(
                 args.expected_oidc_config_json,
-                env_name=args.env_name, allowed_host=args.allowed_host, app_root=APP_ROOT,
-            ) if args.expected_oidc_config_json is not None else None
+                env_name=args.env_name,
+                allowed_host=args.allowed_host,
+                app_root=APP_ROOT,
+            )
+            if args.expected_oidc_config_json is not None
+            else None
         )
-        inventory = collect_inventory(
-            cli, api_id=args.api_id, workers=args.workers
-        )
+        inventory = collect_inventory(cli, api_id=args.api_id, workers=args.workers)
         account_id = str(inventory.get("account_id") or "")
         if not re.fullmatch(r"\d{12}", account_id):
             raise AwsCliError("STS did not return a 12-digit AWS account id")
@@ -2771,16 +2721,23 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
         release_validator = parse_release_validator(
             args.expected_release_validator_json,
-            env_name=args.env_name, region=args.region, account_id=account_id,
+            env_name=args.env_name,
+            region=args.region,
+            account_id=account_id,
         )
         if release_validator is not None:
             raw = inventory["functions"].get(release_validator.name)
             if isinstance(raw, dict):
                 raw["pinned_environment"] = cli.json(
-                    "lambda", "get-function-configuration",
-                    "--function-name", release_validator.name,
-                    "--qualifier", release_validator.version_arn.rsplit(":", 1)[1],
-                    "--query", _SELECTED_ENVIRONMENT_QUERY, missing_ok=True,
+                    "lambda",
+                    "get-function-configuration",
+                    "--function-name",
+                    release_validator.name,
+                    "--qualifier",
+                    release_validator.version_arn.rsplit(":", 1)[1],
+                    "--query",
+                    _SELECTED_ENVIRONMENT_QUERY,
+                    missing_ok=True,
                 )
         findings = audit_inventory(
             expected,
