@@ -113,11 +113,11 @@ EXPECTED_COUNTS = {
     "aws_scheduler_schedule": 9,
 }
 # The DevOps account (dev, at) also plans the routes.yaml devops_only tools:
-# three grouped route functions with sixteen routes, the interpretation
+# three grouped route functions with eighteen routes, the interpretation
 # worker and the daily cost collector (D-097). Production plans none.
 DEVOPS_ACCOUNT_ADDITIONS = {
-    "aws_apigatewayv2_integration": 16,
-    "aws_apigatewayv2_route": 16,
+    "aws_apigatewayv2_integration": 18,
+    "aws_apigatewayv2_route": 18,
     "aws_lambda_function": 5,
     "aws_scheduler_schedule": 1,
 }

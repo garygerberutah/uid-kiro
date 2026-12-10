@@ -62,13 +62,15 @@ API_GATEWAY_PRINCIPAL = {"Service": "apigateway.amazonaws.com"}
 UID_PORTAL_FUNCTION_PREFIX = "uid-portal-"
 # Exact planned counts per environment. Production plans the base fleet; the
 # DevOps account (dev, at) adds the routes.yaml devops_only tool functions:
-# five functions and sixteen protected routes (D-097).
+# five functions and eighteen protected routes (D-097).
 EXPECTED_COUNTS = {
     "prod": (185, 271, 260),
-    "at": (190, 287, 276),
-    "dev": (190, 287, 276),
+    "at": (190, 289, 278),
+    "dev": (190, 289, 278),
 }
-EXPECTED_FUNCTION_COUNT, EXPECTED_ROUTE_COUNT, EXPECTED_PROTECTED_ROUTE_COUNT = EXPECTED_COUNTS["prod"]
+EXPECTED_FUNCTION_COUNT, EXPECTED_ROUTE_COUNT, EXPECTED_PROTECTED_ROUTE_COUNT = EXPECTED_COUNTS[
+    "prod"
+]
 _EXPECTED_ENV = re.compile(r"^uid-portal-([a-z]+)-")
 
 
@@ -87,6 +89,8 @@ def expected_counts(expected: Mapping[str, Any]) -> tuple[int, int, int]:
         if env in EXPECTED_COUNTS:
             return EXPECTED_COUNTS[env]
     return EXPECTED_COUNTS["prod"]
+
+
 PING_ISSUER = "https://sso.mylogin.utah.gov:443/am/oauth2"
 PING_JWKS_URL = f"{PING_ISSUER}/connect/jwk_uri"
 PING_AUDIENCE = "7ZokREaGUFCgJprj3JX48Aa2tsrbsRbFwgeE"
@@ -123,6 +127,7 @@ _SELECTED_ENVIRONMENT_QUERY = (
     "DEV_AUTH_BYPASS:Environment.Variables.DEV_AUTH_BYPASS,"
     "REQUIRE_AUTHENTICATION:Environment.Variables.REQUIRE_AUTHENTICATION,"
     "REQUIRED_ROLES:Environment.Variables.REQUIRED_ROLES,"
+    "REQUIRED_ROLES_BY_ROUTE:Environment.Variables.REQUIRED_ROLES_BY_ROUTE,"
     "ROUTE_ACTIONS:Environment.Variables.ROUTE_ACTIONS,"
     "STEP_UP_ROUTES:Environment.Variables.STEP_UP_ROUTES,"
     "API_ROUTE_ROLES:Environment.Variables.API_ROUTE_ROLES,"
@@ -162,7 +167,10 @@ class ExpectedFunction:
     # The route keys the manifest's step_up marks (A13): STEP_UP_ROUTES.
     step_up_routes: tuple[str, ...] = ()
     authentication_required: bool | None = None
+    # The entry's roles: REQUIRED_ROLES, and every route's roles unless the
+    # route carries its own (route_roles: REQUIRED_ROLES_BY_ROUTE).
     roles: tuple[str, ...] = ()
+    route_roles: tuple[tuple[str, tuple[str, ...]], ...] = ()
     identity_sources: tuple[str, ...] = ()
     authorizer_ttl: int | None = None
     runtime: str = "python3.13"
@@ -435,6 +443,19 @@ def _route_pairs(expected: "ExpectedFunction") -> tuple[tuple[str, str], ...]:
     if expected.route_key is not None and expected.source_arn is not None:
         return ((expected.route_key, expected.source_arn),)
     return ()
+
+
+def route_roles_of(expected: "ExpectedFunction") -> dict[str, tuple[str, ...]]:
+    """Every route key of one routed function -> the roles that route admits.
+
+    A grouped route that carries its own roles admits those; every other route
+    admits the entry's. This is the audit's own reading of routes.yaml, kept
+    independent of shared/manifest.py so the two derivations check each other.
+    """
+    own = dict(expected.route_roles)
+    return {
+        route_key: own.get(route_key, expected.roles) for route_key, _ in _route_pairs(expected)
+    }
 
 
 def _source_arns(statement: Mapping[str, Any]) -> set[str]:
@@ -1365,6 +1386,21 @@ def _environment_contract_findings(
                     "REQUIRED_ROLES does not match routes.yaml",
                 )
             )
+        raw_route_roles = selected.get("REQUIRED_ROLES_BY_ROUTE")
+        try:
+            actual_route_roles = None if raw_route_roles is None else json.loads(raw_route_roles)
+        except (TypeError, ValueError):
+            actual_route_roles = False
+        expected_route_roles = {key: list(roles) for key, roles in wanted.route_roles} or None
+        if actual_route_roles != expected_route_roles:
+            findings.append(
+                Finding(
+                    "route-required-roles-by-route",
+                    wanted.name,
+                    "REQUIRED_ROLES_BY_ROUTE must equal the grouped routes' own roles in "
+                    "routes.yaml and be absent on a function without them",
+                )
+            )
         raw_actions = selected.get("ROUTE_ACTIONS")
         try:
             actual_actions = None if raw_actions is None else json.loads(raw_actions)
@@ -1443,10 +1479,10 @@ def _environment_contract_findings(
         )
 
     protected_roles = {
-        route_key: frozenset(item.roles)
+        route_key: frozenset(roles)
         for item in expected.values()
         if item.kind == "route" and item.authentication_required
-        for route_key, _ in _route_pairs(item)
+        for route_key, roles in route_roles_of(item).items()
     }
     # D-110: the package carries the route-role contract, built from the same
     # manifest for each environment. A variable left on the function would
@@ -2076,8 +2112,10 @@ def build_expectations(
         path = route.get("path")
         pairs: tuple[tuple[str, str], ...] = ()
         actions: tuple[tuple[str, str], ...] = ()
+        own_roles: tuple[tuple[str, tuple[str, ...]], ...] = ()
         if "routes" in route:
-            # One function serving several routes with one role set.
+            # One function serving several routes with one entry role set; a
+            # route may carry its own roles, which replace the entry's for it.
             grouped = route["routes"]
             if "method" in route or "path" in route or "concurrency" not in route:
                 raise RuntimeError(
@@ -2087,10 +2125,15 @@ def build_expectations(
             if not isinstance(grouped, list) or not grouped:
                 raise RuntimeError(f"grouped function {function_id} lists no routes")
             collected = []
+            collected_roles = []
             for pair in grouped:
-                if not isinstance(pair, Mapping) or set(pair) != {"method", "path", "action"}:
+                if not isinstance(pair, Mapping) or set(pair) not in (
+                    {"method", "path", "action"},
+                    {"method", "path", "action", "roles"},
+                ):
                     raise RuntimeError(
-                        f"grouped function {function_id} routes hold method, path and action only"
+                        f"grouped function {function_id} routes hold method, path, action "
+                        "and optional roles only"
                     )
                 pair_method, pair_path = str(pair["method"]).upper(), pair["path"]
                 action = pair["action"]
@@ -2102,6 +2145,10 @@ def build_expectations(
                     or not re.fullmatch(r"[a-z][a-z0-9_]*", action)
                 ):
                     raise RuntimeError(f"grouped function {function_id} has an invalid route")
+                if "roles" in pair:
+                    collected_roles.append(
+                        (f"{pair_method} {pair_path}", _own_roles(route, pair, function_id))
+                    )
                 permission = re.sub(r"\{[^}]+\}", "*", pair_path)
                 collected.append(
                     (
@@ -2116,6 +2163,7 @@ def build_expectations(
                 raise RuntimeError(f"grouped function {function_id} repeats a route or action")
             pairs = tuple((key, source) for key, source, _ in collected)
             actions = tuple((key, action) for key, _, action in collected)
+            own_roles = tuple(collected_roles)
             # The shared path below validates auth and roles once for the group.
             method, path = collected[0][0].split(" ", 1)
         raw_step_up = route.get("step_up", False)
@@ -2184,6 +2232,7 @@ def build_expectations(
                 step_up_routes=step_up,
                 authentication_required=authentication_required,
                 roles=roles,
+                route_roles=own_roles,
                 role_arn=role_arn,
                 handler=handler,
                 package=package,
@@ -2248,6 +2297,27 @@ def build_expectations(
             )
         )
     return expected
+
+
+def _own_roles(
+    route: Mapping[str, Any], pair: Mapping[str, Any], function_id: str
+) -> tuple[str, ...]:
+    """A grouped route's own roles, read and checked without shared/manifest.py.
+
+    Any-of like every role list: a non-empty list of distinct role names,
+    ROLE_AUTHENTICATED only alone, and only on an authenticated entry.
+    """
+    raw = pair["roles"]
+    if (
+        str(route.get("auth") or "none").lower() != "jwt"
+        or not isinstance(raw, list)
+        or not raw
+        or any(not isinstance(role, str) or not role or role.strip() != role for role in raw)
+        or len(raw) != len(set(raw))
+        or ("ROLE_AUTHENTICATED" in raw and len(raw) > 1)
+    ):
+        raise RuntimeError(f"grouped function {function_id} has invalid route roles")
+    return tuple(raw)
 
 
 def _policy(cli: AwsCli, function_name: str, qualifier: str | None = None) -> Any:

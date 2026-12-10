@@ -239,13 +239,15 @@ locals {
   # not belong in an authorization decision keyed by an HTTP route.
   # A grouped entry is one function serving several routes. Each method and
   # path is keyed "<id>__<action>", the same key the HTTP API module derives.
+  # A route's own roles replace the entry's for that route only
+  # (shared/manifest.py pair_roles).
   grouped_http_routes = merge([
     for r in local.manifest.apis.portal.routes : {
       for pair in r.routes : "${r.id}__${pair.action}" => {
         function_id = r.id
         route_key   = "${upper(pair.method)} ${pair.path}"
         auth        = try(r.auth, "none")
-        roles       = try(r.roles, local.defaults.roles)
+        roles       = try(pair.roles, r.roles, local.defaults.roles)
       }
     }
     if can(r.routes)
@@ -1436,12 +1438,18 @@ resource "aws_lambda_layer_version" "deps" {
         length(distinct([for pair in route.routes : pair.action])) == length(route.routes) &&
         alltrue([
           for pair in route.routes :
-          sort(keys(pair)) == tolist(["action", "method", "path"]) && can(regex("^[a-z][a-z0-9_]*$", pair.action)) &&
-          contains(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], upper(pair.method)) && startswith(pair.path, "/")
+          (sort(keys(pair)) == tolist(["action", "method", "path"]) || sort(keys(pair)) == tolist(["action", "method", "path", "roles"])) &&
+          can(regex("^[a-z][a-z0-9_]*$", pair.action)) &&
+          contains(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], upper(pair.method)) && startswith(pair.path, "/") &&
+          (!can(pair.roles) || (
+            try(route.auth, "none") == "jwt" && length(pair.roles) > 0 &&
+            length(distinct(pair.roles)) == length(pair.roles) &&
+            !(contains(pair.roles, "ROLE_AUTHENTICATED") && length(pair.roles) > 1)
+          ))
         ])
         if can(route.routes)
       ])
-      error_message = "A grouped entry sets concurrency, has no method or path of its own, and lists unique actions whose routes hold method, path and action only. Roles, authentication, profile and sizing cannot vary inside a group."
+      error_message = "A grouped entry sets concurrency, has no method or path of its own, and lists unique actions whose routes hold method, path, action and optional roles only. A route's own roles, on an authenticated entry, are a non-empty list of distinct roles, never ROLE_AUTHENTICATED beside another, and replace the entry's roles for that route only. Authentication, profile and sizing cannot vary inside a group."
     }
 
     precondition {
@@ -1508,6 +1516,15 @@ module "function" {
     can(each.value.routes) ? {
       ROUTE_ACTIONS = jsonencode({
         for pair in each.value.routes : "${upper(pair.method)} ${pair.path}" => pair.action
+      })
+    } : {},
+    # The routes of a grouped function that carry their own roles: the common
+    # handler gate uses these in place of REQUIRED_ROLES for those route keys
+    # only. Absent when no route of the function carries its own roles.
+    can(each.value.routes) && length([for pair in try(each.value.routes, []) : pair if can(pair.roles)]) > 0 ? {
+      REQUIRED_ROLES_BY_ROUTE = jsonencode({
+        for pair in each.value.routes : "${upper(pair.method)} ${pair.path}" => pair.roles
+        if can(pair.roles)
       })
     } : {},
     # A13: the routes of this function that need a fresh sign-in, as the
