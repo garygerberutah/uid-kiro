@@ -258,14 +258,25 @@ variable "per_function_reserved_concurrency" {
 # --- identity ---------------------------------------------------------------
 
 variable "oidc_issuer" {
-  type    = string
-  default = "https://sso.mylogin.utah.gov:443/am/oauth2"
+  description = "OIDC issuer (OIDC_ISSUER). Discovery, JWKS and token calls derive from it, so it must be https."
+  type        = string
+  default     = "https://sso.mylogin.utah.gov:443/am/oauth2"
+
+  validation {
+    condition     = can(regex("^https://[^\\s?#]+$", var.oidc_issuer))
+    error_message = "oidc_issuer must be an https URL with no query or fragment; identity traffic is never unencrypted."
+  }
 }
 
 variable "oidc_jwks_url" {
   description = "Empty derives it as <issuer>/connect/jwk_uri, matching application.properties."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.oidc_jwks_url == "" || can(regex("^https://[^\\s?#]+$", var.oidc_jwks_url))
+    error_message = "oidc_jwks_url must be empty or an https URL with no query or fragment; signing keys are never fetched unencrypted."
+  }
 }
 
 variable "oidc_audience" {
@@ -616,9 +627,31 @@ variable "alert_emails" {
 }
 
 variable "kms_key_arn" {
-  description = "Optional CMK for Lambda environment variables and CloudWatch logs. Storage keys are configured separately."
+  description = "Optional CMK for Lambda environment variables, CloudWatch logs and release Step Functions state (the AT logs key; a State-owned key in production). Storage and session keys are configured separately."
   type        = string
   default     = null
+
+  validation {
+    condition = var.kms_key_arn == null || can(regex(
+      "^arn:aws:kms:${var.region}:${var.aws_account_id}:key/[A-Za-z0-9-]+$",
+      var.kms_key_arn,
+    ))
+    error_message = "kms_key_arn must be null or a KMS key ARN (not an alias) in this environment's account and region."
+  }
+}
+
+variable "session_secrets_kms_key_arn" {
+  description = "Optional CMK that seals session secrets in PostgreSQL (SESSION_SECRETS_KMS_KEY_ARN). Exported only to the sealing functions, whose roles alone may use it. The AT session-secrets key; a State-owned key in production. Null leaves the variable unset."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.session_secrets_kms_key_arn == null || can(regex(
+      "^arn:aws:kms:${var.region}:${var.aws_account_id}:key/[A-Za-z0-9-]+$",
+      var.session_secrets_kms_key_arn,
+    ))
+    error_message = "session_secrets_kms_key_arn must be null or a KMS key ARN (not an alias) in this environment's account and region."
+  }
 }
 
 variable "storage_kms_key_arn" {

@@ -30,6 +30,7 @@ output "permissions_boundary_review" {
           try(jsondecode(data.aws_iam_policy_document.secrets[profile].json).Statement, []),
           try(jsondecode(data.aws_iam_policy_document.secret_kms[profile].json).Statement, []),
           try(jsondecode(data.aws_iam_policy_document.encrypted_data[profile].json).Statement, []),
+          lookup(local.session_secret_statements, profile, []),
           try(jsondecode(data.aws_iam_policy_document.buckets[profile].json).Statement, []),
           try(jsondecode(data.aws_iam_policy_document.invoke[profile].json).Statement, []),
           try(jsondecode(data.aws_iam_policy_document.dead_letter[profile].json).Statement, []),

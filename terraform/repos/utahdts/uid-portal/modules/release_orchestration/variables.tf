@@ -39,3 +39,12 @@ variable "security_group_ids" {
     error_message = "Supply reviewed existing security groups."
   }
 }
+variable "kms_key_arn" {
+  description = "Customer-managed key (the AT logs key) for the validator's environment and log group and for both state machines. Null keeps the AWS-owned defaults."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws:kms:us-west-2:[0-9]{12}:key/[A-Za-z0-9-]+$", var.kms_key_arn))
+    error_message = "kms_key_arn must be null or a us-west-2 KMS key ARN, never an alias."
+  }
+}

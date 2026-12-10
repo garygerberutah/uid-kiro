@@ -47,6 +47,10 @@ locals {
     for profile, capabilities in var.role_profiles : profile => capabilities
     if length(capabilities.data_kms_actions) > 0 && length(capabilities.data_kms_key_arns) > 0
   }
+  session_secret_profiles = {
+    for profile, capabilities in var.role_profiles : profile => capabilities
+    if length(capabilities.session_kms_key_arns) > 0
+  }
   bucket_profiles = {
     for profile, capabilities in var.role_profiles : profile => capabilities
     if length(capabilities.s3_statements) > 0
@@ -214,6 +218,34 @@ resource "aws_iam_role_policy" "encrypted_data" {
   name   = "use-encrypted-application-data"
   role   = aws_iam_role.this[each.key].id
   policy = data.aws_iam_policy_document.encrypted_data[each.key].json
+}
+
+# Session secrets (V070) are sealed with an envelope: one data key per value,
+# wrapped by the session-secrets key and bound to an encryption context. The
+# sealing functions need exactly GenerateDataKey and Decrypt, and never
+# without a context. Built with jsonencode so the boundary review repeats the
+# same statement and a mock provider plans it intact.
+locals {
+  session_secret_statements = {
+    for profile, capabilities in local.session_secret_profiles : profile => [{
+      Sid       = "SealSessionSecrets"
+      Effect    = "Allow"
+      Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
+      Resource  = capabilities.session_kms_key_arns
+      Condition = { Null = { "kms:EncryptionContextKeys" = "false" } }
+    }]
+  }
+}
+
+resource "aws_iam_role_policy" "seal_session_secrets" {
+  for_each = local.session_secret_profiles
+
+  name = "seal-session-secrets"
+  role = aws_iam_role.this[each.key].id
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.session_secret_statements[each.key]
+  })
 }
 
 # --- S3 --------------------------------------------------------------------

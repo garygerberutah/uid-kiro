@@ -16,6 +16,7 @@ data "aws_region" "current" {}
 resource "aws_cloudwatch_log_group" "validator" {
   name              = "/aws/lambda/${local.name}-validator"
   retention_in_days = 30
+  kms_key_id        = var.kms_key_arn
 }
 
 resource "aws_lambda_function" "validator" {
@@ -30,6 +31,7 @@ resource "aws_lambda_function" "validator" {
   memory_size                    = 256
   timeout                        = 15
   reserved_concurrent_executions = 2
+  kms_key_arn                    = var.kms_key_arn
   environment {
     variables = {
       RELEASE_ENVIRONMENT = var.environment
@@ -64,6 +66,10 @@ resource "aws_lambda_function" "validator" {
   }
 }
 
+# Activity encryption is immutable: a customer managed key would replace the
+# activity (same ARN, new resource) under in-flight releases, and every
+# GetActivityTask caller would need kms:Decrypt. It keeps the AWS-owned key;
+# its tasks carry evidence references, never secrets.
 resource "aws_sfn_activity" "evidence" {
   name = "${local.name}-evidence-v1"
 }
@@ -80,6 +86,14 @@ resource "aws_sfn_state_machine" "release" {
     include_execution_data = false
     level                  = "OFF"
   }
+  dynamic "encryption_configuration" {
+    for_each = var.kms_key_arn == null ? [] : [var.kms_key_arn]
+    content {
+      type                              = "CUSTOMER_MANAGED_KMS_KEY"
+      kms_key_id                        = encryption_configuration.value
+      kms_data_key_reuse_period_seconds = 300
+    }
+  }
 }
 
 resource "aws_sfn_state_machine" "health" {
@@ -92,5 +106,13 @@ resource "aws_sfn_state_machine" "health" {
   logging_configuration {
     include_execution_data = false
     level                  = "OFF"
+  }
+  dynamic "encryption_configuration" {
+    for_each = var.kms_key_arn == null ? [] : [var.kms_key_arn]
+    content {
+      type                              = "CUSTOMER_MANAGED_KMS_KEY"
+      kms_key_id                        = encryption_configuration.value
+      kms_data_key_reuse_period_seconds = 300
+    }
   }
 }

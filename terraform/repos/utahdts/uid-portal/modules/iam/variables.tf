@@ -34,6 +34,8 @@ variable "role_profiles" {
     secret_kms_key_arns = list(string)
     data_kms_actions    = list(string)
     data_kms_key_arns   = list(string)
+    # Session secrets (V070): the envelope key the sealing functions use.
+    session_kms_key_arns = optional(list(string), [])
     s3_statements = list(object({
       actions   = list(string)
       resources = list(string)
@@ -65,6 +67,16 @@ variable "role_profiles" {
       ])
     ])
     error_message = "Every S3 statement must have non-empty s3:* actions and S3 ARN resources."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for profile, capabilities in var.role_profiles : [
+        for arn in capabilities.session_kms_key_arns :
+        can(regex("^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))
+      ]
+    ]))
+    error_message = "session_kms_key_arns must name exact KMS key ARNs, never an alias or a wildcard."
   }
 
   validation {

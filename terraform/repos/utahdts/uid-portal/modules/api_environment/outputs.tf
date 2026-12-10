@@ -111,3 +111,8 @@ output "oidc_host_config" {
     entra      = var.oidc_entra == null ? null : merge(var.oidc_entra, { hosts = local.oidc_hosts.entra })
   }
 }
+
+output "session_sealing_role_arns" {
+  description = "Execution roles of the functions that seal session secrets. The AT session-secrets key policy admits exactly these; a production key owner grants the same."
+  value       = local.session_sealing_role_arns
+}

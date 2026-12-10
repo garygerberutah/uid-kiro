@@ -12,6 +12,7 @@ module "release_orchestration" {
   probe_version_arn  = var.release_orchestration.probe_version_arn
   private_subnet_ids = module.network.private_subnet_ids
   security_group_ids = module.network.lambda_security_group_ids
+  kms_key_arn        = var.kms_key_arn
 
   depends_on = [terraform_data.reject_offline_provider_validation_in_plans]
 }

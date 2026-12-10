@@ -109,10 +109,64 @@ module "stack" {
 
   kms_key_arn                          = var.kms_key_arn
   storage_kms_key_arn                  = var.storage_kms_key_arn
+  session_secrets_kms_key_arn          = var.session_secrets_kms_key_arn
   forms_malware_scan_role_arn          = var.forms_malware_scan_role_arn
   adopted_bucket_kms_key_arns          = var.adopted_bucket_kms_key_arns
   adopted_buckets_without_customer_kms = var.adopted_buckets_without_customer_kms
   log_retention_days                   = var.log_retention_days
   generated_object_days                = var.generated_object_days
   tags                                 = var.tags
+}
+
+# ---------------------------------------------------------------------------
+# Repository-owned customer managed keys (AT only).
+#
+# Owner decision 2026-12-10, superseding D-093 for AT: three keys (logs,
+# storage, session secrets) that rotate every 90 days. Production never calls
+# this module; its root receives State-owned key ARNs.
+#
+# Deploy in two applies so the stack never names a key that does not exist:
+#   1. With kms_key_arn, storage_kms_key_arn and session_secrets_kms_key_arn
+#      null, apply creates the keys (output kms_key_arns).
+#   2. Record those ARNs in terraform.tfvars, apply the runtime boundary
+#      update from handoff/at/2026-12-10-kms-grant, and apply again.
+# The check below warns if a recorded ARN is not the key this root owns.
+# ---------------------------------------------------------------------------
+
+locals {
+  offline_provider_validation = var.offline_provider_validation
+}
+
+# The key module uses the root's default provider; module.stack keeps its own
+# configuration. Same account guard and offline-validation escape hatch.
+provider "aws" {
+  region                      = var.region
+  allowed_account_ids         = local.offline_provider_validation ? null : [var.aws_account_id]
+  skip_credentials_validation = local.offline_provider_validation
+  skip_requesting_account_id  = local.offline_provider_validation
+  skip_metadata_api_check     = local.offline_provider_validation
+}
+
+module "kms_keys" {
+  source = "../../modules/kms_keys"
+
+  region                      = var.region
+  aws_account_id              = var.aws_account_id
+  release_orchestration       = var.release_orchestration
+  forms_malware_scan_role_arn = var.forms_malware_scan_role_arn
+  session_secret_role_arns    = module.stack.session_sealing_role_arns
+  tags                        = var.tags
+}
+
+check "recorded_key_arns_are_this_roots_keys" {
+  assert {
+    condition = alltrue([
+      for pair in [
+        [var.kms_key_arn, "logs"],
+        [var.storage_kms_key_arn, "storage"],
+        [var.session_secrets_kms_key_arn, "session-secrets"],
+      ] : pair[0] == null || pair[0] == module.kms_keys.key_arns[pair[1]]
+    ])
+    error_message = "A recorded key ARN is not the matching key in module.kms_keys; copy terraform output kms_key_arns into terraform.tfvars."
+  }
 }

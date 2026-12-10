@@ -452,6 +452,12 @@ variable "kms_key_arn" {
   default     = null
 }
 
+variable "session_secrets_kms_key_arn" {
+  description = "The AT session-secrets key (module.kms_keys output) that seals session secrets in PostgreSQL. Null until the keys exist (first apply)."
+  type        = string
+  default     = null
+}
+
 variable "storage_kms_key_arn" {
   description = "Optional CMK used for buckets this stack creates; null relies on SSE-S3 or an adopted bucket's default."
   type        = string

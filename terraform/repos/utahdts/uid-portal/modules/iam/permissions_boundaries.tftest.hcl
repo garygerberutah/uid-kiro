@@ -176,3 +176,89 @@ run "reject_production_boundary_from_another_account" {
   }
   expect_failures = [var.permissions_boundary_arns]
 }
+
+run "session_secrets_key_is_granted_and_capped_for_the_sealing_profile_only" {
+  command = plan
+  variables {
+    role_profiles = {
+      public = {
+        secret_arns       = [], secret_kms_key_arns = [], data_kms_actions = [],
+        data_kms_key_arns = [], s3_statements = [], invokable_function_arns = [],
+        write_dead_letter = false, vpc_access = false
+      }
+      portal_database = {
+        secret_arns          = ["arn:aws:secretsmanager:us-west-2:705157108110:secret:test-db-abcdef"],
+        secret_kms_key_arns  = [], data_kms_actions = [], data_kms_key_arns = [],
+        session_kms_key_arns = ["arn:aws:kms:us-west-2:705157108110:key/11111111-1111-4111-8111-111111111111"],
+        s3_statements        = [], invokable_function_arns = [],
+        write_dead_letter    = false, vpc_access = true
+      }
+      status_diagnostics = {
+        secret_arns       = [], secret_kms_key_arns = [], data_kms_actions = [],
+        data_kms_key_arns = [], s3_statements = [], invokable_function_arns = [],
+        write_dead_letter = false, vpc_access = true, read_application_logs = true
+      }
+      usage_monitor = {
+        secret_arns       = [], secret_kms_key_arns = [], data_kms_actions = [],
+        data_kms_key_arns = [], s3_statements = [], invokable_function_arns = [],
+        write_dead_letter = false, vpc_access = true, read_usage_metrics = true
+      }
+      infrastructure_monitor = {
+        secret_arns       = [], secret_kms_key_arns = [], data_kms_actions = [],
+        data_kms_key_arns = [], s3_statements = [], invokable_function_arns = [],
+        write_dead_letter = false, vpc_access = true, read_infrastructure = true
+      }
+    }
+  }
+
+  assert {
+    condition     = keys(aws_iam_role_policy.seal_session_secrets) == ["portal_database"]
+    error_message = "Only the sealing profile receives the session-secrets key grant."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.seal_session_secrets["portal_database"].policy).Statement == [{
+      Sid       = "SealSessionSecrets"
+      Effect    = "Allow"
+      Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
+      Resource  = ["arn:aws:kms:us-west-2:705157108110:key/11111111-1111-4111-8111-111111111111"]
+      Condition = { Null = { "kms:EncryptionContextKeys" = "false" } }
+    }]
+    error_message = "The grant is GenerateDataKey and Decrypt on the one key, only with an encryption context."
+  }
+
+  assert {
+    condition = (
+      contains(jsondecode(output.permissions_boundary_review["portal_database"].document).Statement, {
+        Sid       = "SealSessionSecrets"
+        Effect    = "Allow"
+        Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource  = ["arn:aws:kms:us-west-2:705157108110:key/11111111-1111-4111-8111-111111111111"]
+        Condition = { Null = { "kms:EncryptionContextKeys" = "false" } }
+      }) &&
+      alltrue([
+        for profile in ["public", "status_diagnostics", "usage_monitor", "infrastructure_monitor"] :
+        !strcontains(output.permissions_boundary_review[profile].document, "kms:")
+      ])
+    )
+    error_message = "The sealing profile's cap admits exactly its grant, and no other cap admits the key."
+  }
+}
+
+run "reject_session_key_alias_or_wildcard" {
+  command = plan
+  variables {
+    role_profiles = {
+      portal_database = {
+        secret_arns          = [], secret_kms_key_arns = [], data_kms_actions = [], data_kms_key_arns = [],
+        session_kms_key_arns = ["arn:aws:kms:us-west-2:705157108110:alias/uid-portal-at-session-secrets"],
+        s3_statements        = [], invokable_function_arns = [],
+        write_dead_letter    = false, vpc_access = true
+      }
+    }
+    permissions_boundary_arns = {
+      portal_database = "arn:aws:iam::705157108110:policy/uid-insureu-at-runtime-portal_database"
+    }
+  }
+  expect_failures = [var.role_profiles]
+}

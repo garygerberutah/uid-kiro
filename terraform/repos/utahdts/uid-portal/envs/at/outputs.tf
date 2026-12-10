@@ -56,3 +56,8 @@ output "release_orchestration" {
 output "oidc_host_config" {
   value = module.stack.oidc_host_config
 }
+
+output "kms_key_arns" {
+  description = "Repository-owned AT keys by purpose. Record logs, storage and session-secrets as kms_key_arn, storage_kms_key_arn and session_secrets_kms_key_arn."
+  value       = module.kms_keys.key_arns
+}

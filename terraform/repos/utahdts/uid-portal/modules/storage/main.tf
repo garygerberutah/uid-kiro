@@ -10,7 +10,8 @@
 #   downloads  generated zip bundles. Disposable; expire quickly.
 #   artifacts  async job output (reports). Disposable; expire with the job.
 #
-# All three are private, encrypted, versioned and TLS-only. The uploads bucket
+# All three are private, encrypted, versioned and TLS-only (TLS 1.2 or newer;
+# the forms_scan_policy and bucket_baseline tests pin it). The uploads bucket
 # additionally needs CORS, because the browser PUTs to it directly -- that is
 # the whole point of the presigned upload flow.
 #
@@ -224,8 +225,18 @@ resource "aws_s3_bucket_cors_configuration" "artifacts" {
   }
 }
 
-# Deny anything that is not TLS. S3 accepts plaintext HTTP by default, and a
-# presigned URL works just as well over it.
+# Deny anything that is not TLS 1.2 or newer. S3 accepts plaintext HTTP by
+# default, and a presigned URL works just as well over it; it also still
+# accepts TLS 1.0 and 1.1 from clients that offer nothing newer.
+#
+# Two statements, never one: conditions inside a statement are ANDed, so a
+# merged statement would deny only plaintext requests that also report an old
+# TLS version, which is no request at all. The TLS-version deny exempts AWS
+# service principals (aws:PrincipalIsAWSService) so a service-to-service call
+# is never refused on a protocol detail it does not control; the plaintext
+# deny has no exemption. s3:TlsVersion is absent on plaintext requests, and
+# NumericLessThan on an absent key does not match, which is why the plaintext
+# deny must stay a statement of its own.
 resource "aws_s3_bucket_policy" "tls_only" {
   # Created buckets only. A bucket policy is a single document, so writing one
   # onto an adopted bucket would silently discard whatever policy it already
@@ -235,19 +246,35 @@ resource "aws_s3_bucket_policy" "tls_only" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([{
-      Sid       = "DenyInsecureTransport"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource = [
-        each.value.arn,
-        "${each.value.arn}/*",
-      ]
-      Condition = {
-        Bool = { "aws:SecureTransport" = "false" }
-      }
-    }], [for statement in local.forms_scan_statements : statement if each.key == "forms"])
+    Statement = concat([
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          each.value.arn,
+          "${each.value.arn}/*",
+        ]
+        Condition = {
+          Bool = { "aws:SecureTransport" = "false" }
+        }
+      },
+      {
+        Sid       = "DenyTlsBelow12"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          each.value.arn,
+          "${each.value.arn}/*",
+        ]
+        Condition = {
+          NumericLessThan = { "s3:TlsVersion" = "1.2" }
+          Bool            = { "aws:PrincipalIsAWSService" = "false" }
+        }
+      },
+    ], [for statement in local.forms_scan_statements : statement if each.key == "forms"])
   })
 }
 

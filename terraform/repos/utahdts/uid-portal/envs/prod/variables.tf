@@ -463,6 +463,12 @@ variable "kms_key_arn" {
   default     = null
 }
 
+variable "session_secrets_kms_key_arn" {
+  description = "State-owned CMK that seals session secrets in PostgreSQL (State handoff). Null until the State provides it; this root never creates keys."
+  type        = string
+  default     = null
+}
+
 variable "storage_kms_key_arn" {
   description = "Optional CMK used for buckets this stack creates; null relies on SSE-S3 or an adopted bucket's default."
   type        = string

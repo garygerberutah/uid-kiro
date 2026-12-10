@@ -32,6 +32,14 @@ existing_bucket_names = {
   downloads = "uid-dev-sife-download-files"
 }
 
+# Repository-owned AT keys (module.kms_keys; 90-day rotation). Null on the
+# first apply, which creates them. Then record `terraform output kms_key_arns`
+# here (logs -> kms_key_arn, storage -> storage_kms_key_arn, session-secrets ->
+# session_secrets_kms_key_arn), apply the runtime boundary update in
+# handoff/at/2026-12-10-kms-grant, and apply again.
+kms_key_arn                 = null
+session_secrets_kms_key_arn = null
+
 # Record any customer-managed default key used by each adopted bucket. Empty is
 # correct only after confirming the bucket uses SSE-S3/the AWS-managed key.
 storage_kms_key_arn                  = null

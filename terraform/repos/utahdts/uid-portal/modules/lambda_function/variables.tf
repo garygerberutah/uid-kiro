@@ -118,9 +118,16 @@ variable "reserved_concurrency" {
 }
 
 variable "kms_key_arn" {
-  description = "Customer-managed key for environment variable encryption at rest."
+  description = "Customer-managed key for environment variable encryption at rest and for the function's log group. Null keeps the AWS-owned defaults."
   type        = string
   default     = null
+
+  validation {
+    # CloudWatch Logs accepts only a key ARN, and an alias would let the key
+    # behind it change without a plan.
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.kms_key_arn))
+    error_message = "kms_key_arn must be null or a KMS key ARN, never an alias."
+  }
 }
 
 variable "dead_letter_arn" {

@@ -322,7 +322,9 @@ locals {
     PORTAL_DB_PORT   = tostring(var.db_port)
     PORTAL_DB_NAME   = var.db_name
     PORTAL_DB_SCHEMA = var.db_schema
-    DB_SSLMODE       = "require"
+    # Every non-loopback PostgreSQL connection verifies the server certificate
+    # and host name; the package carries the CA bundle (DB_SSLROOTCERT).
+    DB_SSLMODE = "verify-full"
 
     UPLOAD_BUCKET    = module.storage.upload_bucket
     DOWNLOAD_BUCKET  = module.storage.download_bucket
@@ -466,6 +468,27 @@ locals {
     for purpose, key_arn in local.effective_storage_kms_key_arns :
     purpose => key_arn == null ? [] : [key_arn]
   }
+
+  # Session secrets (V070): the PKCE verifier and nonce of a pending sign-in
+  # and a browser session's refresh token (portal_auth), the form-draft keys
+  # (portal_drafts_key) and the outbox epochs' private keys
+  # (portal_preferences) are sealed under SESSION_SECRETS_KMS_KEY_ARN. Only
+  # these functions receive the key ARN, and only their execution roles may
+  # use the key: the key policy and the identity grant both follow the
+  # manifest profile of these ids, so moving them to a dedicated profile in
+  # routes.yaml narrows both without another change here.
+  session_sealing_function_ids = toset(["portal_auth", "portal_drafts_key", "portal_preferences"])
+  session_sealing_profiles = toset([
+    for id in local.session_sealing_function_ids : local.all_functions[id].profile
+    if contains(keys(local.all_functions), id)
+  ])
+  session_sealing_role_arns = sort([
+    for profile in local.session_sealing_profiles :
+    "arn:aws:iam::${var.aws_account_id}:role/${local.name_prefix}-${profile}"
+  ])
+  session_secrets_kms_key_arns = var.session_secrets_kms_key_arn == null ? [] : [
+    var.session_secrets_kms_key_arn,
+  ]
 
   # Each orchestrator may invoke exactly one worker, named exactly. With no
   # alias there is no narrower grant than the unqualified function ARN, so
@@ -1177,7 +1200,11 @@ module "iam" {
   name_prefix   = local.name_prefix
   region        = var.region
   account_id    = var.aws_account_id
-  role_profiles = local.iam_role_profiles
+  role_profiles = {
+    for profile, capabilities in local.iam_role_profiles : profile => merge(capabilities, {
+      session_kms_key_arns = contains(local.session_sealing_profiles, profile) ? local.session_secrets_kms_key_arns : []
+    })
+  }
   permissions_boundary_arns = var.env_name == "at" ? {
     for profile in keys(local.iam_role_profiles) : profile =>
     "arn:aws:iam::${var.aws_account_id}:policy/uid-insureu-at-runtime-${profile}"
@@ -1463,6 +1490,13 @@ resource "aws_lambda_layer_version" "deps" {
     }
 
     precondition {
+      condition = var.session_secrets_kms_key_arn == null || alltrue([
+        for id in local.session_sealing_function_ids : contains(keys(local.all_functions), id)
+      ])
+      error_message = "session_secrets_kms_key_arn is set, so portal_auth, portal_drafts_key and portal_preferences must all be manifest functions; a renamed sealing function would silently lose its key."
+    }
+
+    precondition {
       condition = length(setsubtract(
         toset(try(local.manifest.apis.portal.cors.allow_origins_by_env[var.env_name], [])),
         toset(var.browser_origins),
@@ -1534,6 +1568,10 @@ module "function" {
         for pair in each.value.routes : "${upper(pair.method)} ${pair.path}"
         if contains(each.value.step_up, pair.action)
       ] : ["${upper(each.value.method)} ${each.value.path}"]))
+    } : {},
+    # Only the functions that seal session secrets learn the key.
+    contains(local.session_sealing_function_ids, each.key) && var.session_secrets_kms_key_arn != null ? {
+      SESSION_SECRETS_KMS_KEY_ARN = var.session_secrets_kms_key_arn
     } : {},
     # Only the Forms PDF worker invokes the translate function.
     each.key == "forms_pdf_worker" ? {
