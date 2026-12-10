@@ -390,14 +390,49 @@ run "protected_refs_are_owner_only" {
         ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::705157108110:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_UID-Dev-DevOps_*" }
       } &&
       alltrue([
-        for repository in ["uid-insureu", "aws", "wasm", "ai-template"] :
+        for repository in ["uid-insureu.git", "uid-kiro.git", "uid-wasm.git"] :
         contains(s.Resource, "arn:aws:s3:::uid-git/${repository}/refs/heads/at*") &&
-        contains(s.Resource, "arn:aws:s3:::uid-git/${repository}/refs/heads/main/*") &&
+        contains(s.Resource, "arn:aws:s3:::uid-git/${repository}/refs/heads/main*") &&
         contains(s.Resource, "arn:aws:s3:::uid-git/${repository}/refs/tags/*") &&
+        contains(s.Resource, "arn:aws:s3:::uid-git/${repository}/packed-refs") &&
         contains(s.Resource, "arn:aws:s3:::uid-git/${repository}/HEAD")
-      ]) && length(s.Resource) == 16
+      ]) && length(s.Resource) == 15
     ])
-    error_message = "Writes and deletes of the at and main branches, tags and HEAD of every repository are denied to all but the owner SSO role (the break-glass role included)."
+    error_message = "Writes and deletes of the at and main branches, tags, packed-refs and HEAD of every repository are denied to all but the owner SSO role (the break-glass role included)."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_s3_bucket_policy.this["git"].policy).Statement :
+      s.Sid == "DenyRepositoryWritesExceptOwner" && s.Effect == "Deny" &&
+      toset(s.Action) == toset(["s3:PutObject", "s3:DeleteObject", "s3:PutObjectTagging", "s3:DeleteObjectTagging"]) &&
+      s.Resource == "arn:aws:s3:::uid-git/*.git/*" &&
+      s.Condition == {
+        ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::705157108110:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_UID-Dev-DevOps_*" }
+      }
+    ])
+    error_message = "Only the owner SSO role (uid-git-publish) may write or delete objects in a bare repository."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_s3_bucket_policy.this["git"].policy).Statement :
+      s.Sid == "DenyWritesOutsideOutputPrefixesExceptAdministrators" && s.Effect == "Deny" &&
+      contains(s.Action, "s3:PutObject") && contains(s.Action, "s3:DeleteObject") &&
+      toset(s.NotResource) == toset([for p in ["ci", "plans", "releases", "sbom", "egress"] : "arn:aws:s3:::uid-git/${p}/*"]) &&
+      !contains(toset(s.Condition.ArnNotLike["aws:PrincipalArn"]), "arn:aws:iam::705157108110:role/uid-dev-ec2-instance")
+    ])
+    error_message = "The instance role writes only the CI output prefixes."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_s3_bucket_policy.this["git"].policy).Statement :
+      s.Sid == "DenyOutputDeletionExceptAdministrators" && s.Effect == "Deny" &&
+      contains(s.Action, "s3:DeleteObject") &&
+      !contains(toset(s.Condition.ArnNotLike["aws:PrincipalArn"]), "arn:aws:iam::705157108110:role/uid-dev-ec2-instance")
+    ])
+    error_message = "CI outputs are write-new-only for the instance role."
   }
 
   assert {

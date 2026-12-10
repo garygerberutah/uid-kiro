@@ -1,5 +1,6 @@
 # ---------------------------------------------------------------------------
-# uid-git in AT (docs/spec/uid-no-github.md, NG-1.1).
+# uid-git in AT (uid-insureu spec/uid-no-github.md, NG-1.1;
+# spec/uid-git-filesystem.md for the bare-repository layout).
 #
 # Its own state, never envs/at: the git store must outlive and precede every
 # application stack, and the coordinator applies it with the owner's
@@ -7,7 +8,7 @@
 # key and bucket administrator, so plan and apply with that profile only.
 #
 # This root creates no network resource. GitHub stays origin and CI until
-# NG-4.9; nothing here changes .gitmodules or a remote.
+# NG-4.9; nothing here changes a remote.
 # ---------------------------------------------------------------------------
 
 terraform {
@@ -62,6 +63,11 @@ locals {
     Name        = "uid-git"
   }
 }
+
+# The uid-git bucket was created by hand on 2026-12-10, before this stack was
+# applied, and adopted with a one-time CLI import (an import block cannot run
+# under the tests' mock provider):
+#   terraform import 'module.git_store.aws_s3_bucket.this["git"]' uid-git
 
 module "git_store" {
   source = "../../../modules/git_store"

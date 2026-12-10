@@ -1,8 +1,12 @@
 # ---------------------------------------------------------------------------
 # uid-git: the AWS-only git store (docs/spec/uid-no-github.md, NG-1.1).
 #
-#   git     s3://uid-git/<repository>, written by git-remote-s3 and its LFS
-#           transfer agent. SSE-KMS with the uid-git key and a bucket key.
+#   git     s3://uid-git/<name>.git/, plain bare repositories (LFS objects in
+#           <name>.git/lfs/objects/), read through the read-only Mountpoint
+#           mount on uid-dev-ec2 and written only by uid-git-publish under
+#           the owner SSO role (uid-insureu spec/uid-git-filesystem.md).
+#           CI outputs go to ci/, plans/, releases/, sbom/ and egress/.
+#           SSE-KMS with the uid-git key and a bucket key.
 #   mirror  s3://uid-dev-mirror, the reviewed dependency mirror of P3
 #           (NG-3.1). Same key, read by the workstation, written only by the
 #           owner's intake.
@@ -22,10 +26,11 @@
 # before the instance role exists (P2). The account root user can always
 # delete a bucket policy: that is the documented lockout recovery.
 #
-# Writes to protected refs (var.protected_ref_patterns under each repository
-# prefix) are denied to everyone but the owner SSO role, including the
-# break-glass role. git-remote-s3 also writes the ref's LOCK#.lock under the
-# same prefix, so another principal cannot even lock a protected ref.
+# Every write or delete under a *.git/ prefix is denied to everyone but the
+# owner SSO role (uid-git-publish), and the protected refs
+# (var.protected_ref_patterns) are denied separately, the break-glass role
+# included. Outside the repositories, the instance role may write only the
+# CI output prefixes and may never delete there (write-new-only).
 #
 # Owner decision (2026-12-10): new repository-owned AT keys rotate every 90
 # days. The uid-git key is its own key (one key for both content buckets).
@@ -86,6 +91,15 @@ locals {
 
   # Bucket and object configuration that only the owner or break-glass may
   # change. The instance role can push and fetch, never reconfigure.
+  output_prefixes = ["ci", "plans", "releases", "sbom", "egress"]
+
+  object_write_actions = [
+    "s3:DeleteObject",
+    "s3:DeleteObjectTagging",
+    "s3:PutObject",
+    "s3:PutObjectTagging",
+  ]
+
   bucket_configuration_actions = [
     "s3:DeleteBucket",
     "s3:DeleteBucketPolicy",
@@ -203,6 +217,32 @@ locals {
       ]
       Resource  = local.protected_object_arns
       Condition = { ArnNotLike = { "aws:PrincipalArn" = var.owner_sso_role_arn_pattern } }
+    },
+    {
+      # Repositories are published only by uid-git-publish under the owner
+      # role, so no other principal can add objects or rewrite history.
+      Sid       = "DenyRepositoryWritesExceptOwner"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = local.object_write_actions
+      Resource  = "${local.bucket_arn.git}/*.git/*"
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = var.owner_sso_role_arn_pattern } }
+    },
+    {
+      Sid         = "DenyWritesOutsideOutputPrefixesExceptAdministrators"
+      Effect      = "Deny"
+      Principal   = "*"
+      Action      = local.object_write_actions
+      NotResource = [for prefix in local.output_prefixes : "${local.bucket_arn.git}/${prefix}/*"]
+      Condition   = { ArnNotLike = { "aws:PrincipalArn" = local.administrator_arns } }
+    },
+    {
+      Sid       = "DenyOutputDeletionExceptAdministrators"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = ["s3:DeleteObject", "s3:DeleteObjectTagging"]
+      Resource  = [for prefix in local.output_prefixes : "${local.bucket_arn.git}/${prefix}/*"]
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = local.administrator_arns } }
     },
   ]
 
@@ -444,8 +484,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
       sse_algorithm     = each.key == "logs" ? "AES256" : "aws:kms"
       kms_master_key_id = each.key == "logs" ? null : aws_kms_key.git.arn
     }
-    # One KMS data key per bucket rather than per object: git-remote-s3
-    # lists and fetches many objects per command.
+    # One KMS data key per bucket rather than per object: clones through the
+    # mount read many objects per command.
     bucket_key_enabled = each.key != "logs"
   }
 }

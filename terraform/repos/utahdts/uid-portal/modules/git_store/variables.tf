@@ -52,25 +52,26 @@ variable "access_log_bucket_name" {
 }
 
 variable "repositories" {
-  description = "Repository prefixes in the git bucket. Each one gets the protected-ref deny."
+  description = "Bare repository prefixes in the git bucket (<name>.git). Each one gets the protected-ref deny."
   type        = list(string)
-  default     = ["uid-insureu", "aws", "wasm", "ai-template"]
+  default     = ["uid-insureu.git", "uid-kiro.git", "uid-wasm.git"]
 
   validation {
     condition = length(var.repositories) > 0 && alltrue([
-      for name in var.repositories : can(regex("^[a-z0-9][a-z0-9-]*$", name))
+      for name in var.repositories : can(regex("^[a-z0-9][a-z0-9-]*\\.git$", name))
     ])
-    error_message = "repositories must be lowercase names without slashes or wildcards."
+    error_message = "repositories must be lowercase <name>.git prefixes without slashes or wildcards."
   }
 }
 
 variable "protected_ref_patterns" {
-  description = "Object key patterns, relative to each repository prefix, that only the owner SSO role may write or delete. git-remote-s3 stores a ref as <repo>/<ref>/<sha>.bundle beside its LOCK#.lock and PROTECTED# markers, and the default branch in <repo>/HEAD."
+  description = "Object key patterns, relative to each bare repository prefix, that only the owner SSO role may write or delete: loose refs, packed-refs (which holds every packed ref) and HEAD."
   type        = list(string)
   default = [
     "refs/heads/at*",
-    "refs/heads/main/*",
+    "refs/heads/main*",
     "refs/tags/*",
+    "packed-refs",
     "HEAD",
   ]
 

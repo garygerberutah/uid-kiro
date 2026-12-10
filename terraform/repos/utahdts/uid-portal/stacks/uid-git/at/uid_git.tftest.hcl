@@ -25,11 +25,11 @@ run "plans_the_git_store_with_stack_tags" {
 
   assert {
     condition = (
-      contains(output.protected_object_arns, "arn:aws:s3:::uid-git/uid-insureu/refs/heads/at*") &&
-      contains(output.protected_object_arns, "arn:aws:s3:::uid-git/aws/refs/heads/at*") &&
-      contains(output.protected_object_arns, "arn:aws:s3:::uid-git/wasm/refs/heads/at*")
+      contains(output.protected_object_arns, "arn:aws:s3:::uid-git/uid-insureu.git/refs/heads/at*") &&
+      contains(output.protected_object_arns, "arn:aws:s3:::uid-git/uid-kiro.git/refs/heads/at*") &&
+      contains(output.protected_object_arns, "arn:aws:s3:::uid-git/uid-wasm.git/refs/heads/at*")
     )
-    error_message = "The at branches of uid-insureu, aws and wasm are protected."
+    error_message = "The at branches of uid-insureu, uid-kiro (aws) and uid-wasm are protected."
   }
 }
 
