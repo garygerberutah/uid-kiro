@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,7 +30,12 @@ from typing import Mapping, Sequence
 
 
 INFRA_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = Path(__file__).resolve().parents[6]
+# The consuming application links this repository in as `aws/`. Keep the
+# link path (no symlink resolution) or honor UID_APP_ROOT.
+REPO_ROOT = Path(
+    os.environ.get("UID_APP_ROOT")
+    or Path(os.path.normpath(os.path.abspath(__file__))).parents[6]
+)
 AUDIT_SCRIPT = INFRA_ROOT / "scripts" / "check-lambda-ingress.py"
 ENV_TF_ROOTS = {
     env: (INFRA_ROOT / "envs" / env).resolve()

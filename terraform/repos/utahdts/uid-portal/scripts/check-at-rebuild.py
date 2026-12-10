@@ -37,7 +37,12 @@ from typing import Any, Iterable, Mapping, Sequence
 
 
 INFRA_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = Path(__file__).resolve().parents[6]
+# The consuming application links this repository in as `aws/`. Keep the
+# link path (no symlink resolution) or honor UID_APP_ROOT.
+REPO_ROOT = Path(
+    os.environ.get("UID_APP_ROOT")
+    or Path(os.path.normpath(os.path.abspath(__file__))).parents[6]
+)
 AT_TERRAFORM_ROOT = INFRA_ROOT / "envs" / "at"
 STATE_OWNED_BOUNDARY_SCRIPT = INFRA_ROOT / "scripts" / "check-state-owned-boundary.py"
 AT_ACCOUNT_ID = "705157108110"

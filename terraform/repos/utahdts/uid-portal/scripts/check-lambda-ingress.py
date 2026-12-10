@@ -56,7 +56,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-APP_ROOT = Path(__file__).resolve().parents[6]
+# The consuming application links this repository in as `aws/`. Keep the
+# link path (no symlink resolution) or honor UID_APP_ROOT.
+APP_ROOT = Path(
+    os.environ.get("UID_APP_ROOT")
+    or Path(os.path.normpath(os.path.abspath(__file__))).parents[6]
+)
 DEFAULT_MANIFEST = APP_ROOT / "services" / "api" / "routes" / "routes.yaml"
 API_GATEWAY_PRINCIPAL = {"Service": "apigateway.amazonaws.com"}
 UID_PORTAL_FUNCTION_PREFIX = "uid-portal-"
