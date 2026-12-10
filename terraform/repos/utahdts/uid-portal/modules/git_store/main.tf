@@ -189,7 +189,13 @@ locals {
         Principal = "*"
         Action    = "s3:PutObject"
         Resource  = "${local.bucket_arn[k]}/*"
-        Condition = { StringNotEqualsIfExists = { "s3:x-amz-server-side-encryption" = "aws:kms" } }
+        # Applies only when the header is present (Null false): a write
+        # without it gets the bucket's default SSE-KMS key. IfExists would
+        # also match the absent header and refuse the console and Mountpoint.
+        Condition = {
+          StringNotEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" }
+          Null            = { "s3:x-amz-server-side-encryption" = "false" }
+        }
       },
       {
         Sid       = "DenyOtherKmsKeys"
@@ -198,7 +204,10 @@ locals {
         Action    = "s3:PutObject"
         Resource  = "${local.bucket_arn[k]}/*"
         Condition = {
-          StringNotEqualsIfExists = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = aws_kms_key.git.arn }
+          StringNotEquals = {
+            "s3:x-amz-server-side-encryption-aws-kms-key-id" = [aws_kms_key.git.arn, aws_kms_key.git.key_id, "alias/uid-git", "arn:aws:kms:${var.region}:${var.aws_account_id}:alias/uid-git"]
+          }
+          Null = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "false" }
         }
       },
     ]

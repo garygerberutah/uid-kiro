@@ -472,6 +472,18 @@ run "protected_refs_are_owner_only" {
     ])
     error_message = "Git and mirror objects cannot be written with SSE-C, another algorithm or another key."
   }
+
+  assert {
+    condition = alltrue([
+      for k in ["git", "mirror"] : length([
+        for s in jsondecode(aws_s3_bucket_policy.this[k].policy).Statement : s
+        if contains(["DenyEncryptionOtherThanKms", "DenyOtherKmsKeys"], s.Sid) &&
+        length(s.Condition.Null) == 1 && values(s.Condition.Null)[0] == "false" &&
+        !can(s.Condition.StringNotEqualsIfExists)
+      ]) == 2
+    ])
+    error_message = "The algorithm and key denies apply only when the header is sent; a write without it gets the bucket default key."
+  }
 }
 
 run "mirror_is_owner_written" {
