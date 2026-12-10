@@ -168,6 +168,8 @@ def _run(
             text=True,
             capture_output=capture,
             check=False,
+            # Terraform roots read app inputs through var.app_root.
+            env={"TF_VAR_app_root": str(REPO_ROOT), **os.environ},
         )
     except OSError as exc:
         raise BuildError(f"cannot execute {args[0]!r}: {exc}") from exc
