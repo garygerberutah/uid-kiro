@@ -17,6 +17,12 @@ variable "env_name" {
   }
 }
 
+variable "app_root" {
+  description = "Path to the consuming application checkout (TF_VAR_app_root). Null keeps the legacy path.root/../../../../../../.. location."
+  type        = string
+  default     = null
+}
+
 variable "region" {
   type    = string
   default = "us-west-2"

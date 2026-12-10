@@ -43,6 +43,12 @@ provider "aws" {
   }
 }
 
+variable "app_root" {
+  description = "Path to the consuming application checkout (TF_VAR_app_root). Null keeps the legacy path.module/../../../../../../../.. location."
+  type        = string
+  default     = null
+}
+
 variable "offline_provider_validation" {
   description = "Disable AWS identity and metadata checks only for credential-free terraform init/validate. Never enable for plan or apply."
   type        = bool
@@ -59,6 +65,9 @@ resource "terraform_data" "reject_offline_provider_validation_in_plans" {
 }
 
 locals {
+  # Application inputs come from var.app_root; null keeps the legacy location.
+  app_root = var.app_root != null ? var.app_root : "${path.module}/../../../../../../../.."
+
   account_id  = "281669077180"
   region      = "us-west-2"
   name_prefix = "uid-portal-prod"
@@ -70,7 +79,7 @@ locals {
     Name       = "uid-portal-prod-function-images"
   }
 
-  manifest = yamldecode(file("${path.module}/../../../../../../../../services/api/routes/routes.yaml"))
+  manifest = yamldecode(file("${local.app_root}/services/api/routes/routes.yaml"))
   image_function_ids = sort(flatten([
     for api in values(local.manifest.apis) : [
       for route in api.routes : route.id if try(route.package, "zip") == "image"

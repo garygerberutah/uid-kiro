@@ -41,6 +41,12 @@ provider "aws" {
   }
 }
 
+variable "app_root" {
+  description = "Path to the consuming application checkout (TF_VAR_app_root). Null keeps the legacy path.module/../../../../../../../.. location."
+  type        = string
+  default     = null
+}
+
 variable "offline_provider_validation" {
   description = "Disable AWS identity and metadata checks only for credential-free terraform init/validate. Never enable for plan or apply."
   type        = bool
@@ -79,6 +85,9 @@ resource "terraform_data" "reject_offline_provider_validation_in_plans" {
 }
 
 locals {
+  # Application inputs come from var.app_root; null keeps the legacy location.
+  app_root = var.app_root != null ? var.app_root : "${path.module}/../../../../../../../.."
+
   tags = {
     Application = "uid-dev-ec2"
     Environment = "at"
@@ -88,7 +97,7 @@ locals {
 
   session_user = "uiddev"
 
-  user_data = templatefile("${path.module}/../../../../../../../../tools/uid-dev-ec2/cloud-init/user-data.yaml.tftpl", {
+  user_data = templatefile("${local.app_root}/tools/uid-dev-ec2/cloud-init/user-data.yaml.tftpl", {
     bundle_sha256 = var.tools_bundle_sha256
     mirror_bucket = "uid-dev-mirror"
     region        = "us-west-2"

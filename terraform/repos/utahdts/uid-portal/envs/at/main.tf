@@ -13,6 +13,7 @@ module "stack" {
   nexus_commissioner_name     = var.nexus_commissioner_name
   nexus_director_name         = var.nexus_director_name
   env_name                    = "at"
+  app_root                    = var.app_root
   region                      = var.region
   aws_account_id              = var.aws_account_id
   offline_provider_validation = var.offline_provider_validation

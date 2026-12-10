@@ -1,6 +1,12 @@
 # Variables for the prod environment. Generated from modules/api_environment/variables.tf;
 # keep them in step -- a variable added there must be forwarded in main.tf here.
 
+variable "app_root" {
+  description = "Path to the consuming application checkout (TF_VAR_app_root). Null keeps the legacy path.root/../../../../../../.. location."
+  type        = string
+  default     = null
+}
+
 variable "region" {
   type    = string
   default = "us-west-2"

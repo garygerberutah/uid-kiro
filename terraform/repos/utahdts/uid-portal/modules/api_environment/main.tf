@@ -161,7 +161,9 @@ locals {
     "uid-portal-prod-licensee",
   ])
 
-  manifest_source = yamldecode(file("${path.root}/../../../../../../../services/api/routes/routes.yaml"))
+  # Application inputs come from var.app_root; null keeps the legacy location.
+  app_root        = var.app_root != null ? var.app_root : "${path.root}/../../../../../../.."
+  manifest_source = yamldecode(file("${local.app_root}/services/api/routes/routes.yaml"))
 
   # `environments` limits an entry to some environments (AT-only tools such as
   # page edit requests). Absent means every environment. Everything below reads
@@ -180,8 +182,8 @@ locals {
 
   # One app label per line. These files are the only provider-to-host mapping.
   oidc_apps = {
-    ping  = compact(split("\n", file("${path.root}/../../../../../../../apps-pingidp.csv")))
-    entra = compact(split("\n", file("${path.root}/../../../../../../../apps-entraid.csv")))
+    ping  = compact(split("\n", file("${local.app_root}/apps-pingidp.csv")))
+    entra = compact(split("\n", file("${local.app_root}/apps-entraid.csv")))
   }
   oidc_domain = var.env_name == "prod" ? "uid.utah.gov" : "uid-dev.utah.gov"
   oidc_hosts = {
