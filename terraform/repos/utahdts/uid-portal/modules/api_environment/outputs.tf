@@ -72,6 +72,14 @@ output "alert_topic_arn" {
   value = module.alerting.alert_topic_arn
 }
 
+output "dead_letter_queue" {
+  description = "The stack's dead-letter queue; the AT root attaches its TLS-only policy."
+  value = {
+    arn = module.alerting.dlq_arn
+    url = module.alerting.dlq_url
+  }
+}
+
 output "dashboard_url" {
   value = "https://${var.region}.console.aws.amazon.com/cloudwatch/home?region=${var.region}#dashboards:name=${module.observability.dashboard_name}"
 }

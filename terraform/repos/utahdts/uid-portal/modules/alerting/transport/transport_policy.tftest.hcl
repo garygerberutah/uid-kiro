@@ -1,28 +1,14 @@
-# Plans the topic and queue policies offline and reads the documents
+# Plans the AT topic and queue policies offline and reads the documents
 # Terraform would send.
-mock_provider "aws" {
-  override_during = plan
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "705157108110" }
-  }
-  mock_data "aws_region" {
-    defaults = { region = "us-west-2" }
-  }
-  mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:us-west-2:705157108110:uid-portal-at-alerts" }
-  }
-  mock_resource "aws_sqs_queue" {
-    defaults = {
-      arn = "arn:aws:sqs:us-west-2:705157108110:uid-portal-at-dlq"
-      id  = "https://sqs.us-west-2.amazonaws.com/705157108110/uid-portal-at-dlq"
-    }
-  }
-}
+mock_provider "aws" {}
 
 variables {
-  name_prefix  = "uid-portal-at"
-  alert_emails = ["alerts@example.test"]
-  tags         = { Name = "uid-dev" }
+  name_prefix    = "uid-portal-at"
+  region         = "us-west-2"
+  aws_account_id = "705157108110"
+  topic_arn      = "arn:aws:sns:us-west-2:705157108110:uid-portal-at-alerts"
+  dlq_arn        = "arn:aws:sqs:us-west-2:705157108110:uid-portal-at-dlq"
+  dlq_url        = "https://sqs.us-west-2.amazonaws.com/705157108110/uid-portal-at-dlq"
 }
 
 run "topic_and_queue_refuse_plaintext_transport" {
@@ -48,10 +34,10 @@ run "topic_and_queue_refuse_plaintext_transport" {
       Resource  = "arn:aws:sns:us-west-2:705157108110:uid-portal-at-alerts"
       Condition = {
         StringEquals = { "aws:SourceAccount" = "705157108110" }
-        ArnLike      = { "aws:SourceArn" = "arn:aws:cloudwatch:us-west-2:705157108110:alarm:*" }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:cloudwatch:us-west-2:705157108110:alarm:uid-portal-at-*" }
       }
     }
-    error_message = "Only this account's CloudWatch alarms may publish through the topic policy."
+    error_message = "Only this stack's CloudWatch alarms may publish through the topic policy."
   }
 
   assert {
@@ -90,9 +76,15 @@ run "topic_and_queue_refuse_plaintext_transport" {
     condition     = aws_sqs_queue_policy.dlq.queue_url == "https://sqs.us-west-2.amazonaws.com/705157108110/uid-portal-at-dlq"
     error_message = "The queue policy attaches to the stack's own dead-letter queue."
   }
+}
 
-  assert {
-    condition     = aws_sqs_queue.dlq.sqs_managed_sse_enabled == true
-    error_message = "The dead-letter queue stays encrypted at rest."
+run "production_cannot_use_the_at_policies" {
+  command = plan
+
+  variables {
+    name_prefix    = "uid-portal-prod"
+    aws_account_id = "281669077180"
   }
+
+  expect_failures = [var.name_prefix, var.aws_account_id]
 }

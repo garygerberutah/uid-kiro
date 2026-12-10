@@ -2,9 +2,10 @@
 # The three repository-owned customer managed keys of the AT account.
 #
 #   logs             CloudWatch Logs of this stack, Lambda environment
-#                    variables and the release Step Functions state. All are
-#                    operational configuration and telemetry; none holds a
-#                    secret (secrets live in Secrets Manager or are sealed).
+#                    variables, the release Step Functions state and the
+#                    alerts SNS topic (CloudWatch alarms publish to it). All
+#                    are operational configuration and telemetry; none holds
+#                    a secret (secrets live in Secrets Manager or are sealed).
 #   storage          SSE-KMS default for the buckets this stack creates
 #                    (artifacts and forms), through S3 only.
 #   session-secrets  Envelope key for the session secrets the API seals in
@@ -51,7 +52,7 @@ locals {
   }
 
   descriptions = {
-    logs            = "uid-portal AT: CloudWatch Logs, Lambda environment variables and release Step Functions state"
+    logs            = "uid-portal AT: CloudWatch Logs, Lambda environment variables, release Step Functions state and the alerts topic"
     storage         = "uid-portal AT: SSE-KMS for the artifacts and forms buckets this stack creates"
     session-secrets = "uid-portal AT: envelope key for session secrets sealed in PostgreSQL"
   }
@@ -120,6 +121,8 @@ locals {
     "arn:aws:logs:${var.region}:${var.aws_account_id}:log-group:/aws/apigateway/${local.name_prefix}-*",
   ]
   state_machine_arn_pattern = "arn:aws:states:${var.region}:${var.aws_account_id}:stateMachine:${local.name_prefix}-release*"
+  alarm_arn_pattern         = "arn:aws:cloudwatch:${var.region}:${var.aws_account_id}:alarm:${local.name_prefix}-*"
+  sso_operator_role_pattern = "arn:aws:iam::${var.aws_account_id}:role/aws-reserved/sso.amazonaws.com/*"
 
   logs_statements_all = concat(
     [
@@ -137,6 +140,21 @@ locals {
         Resource = "*"
         Condition = {
           ArnLike = { "kms:EncryptionContext:aws:logs:arn" = local.log_group_arn_patterns }
+        }
+      },
+      {
+        # The alerts topic (uid-portal-at-alerts) encrypts with this key.
+        # CloudWatch alarms publish to it as an AWS service, which needs a
+        # customer managed key that admits cloudwatch.amazonaws.com; limited
+        # to this stack's alarms in this account (confused deputy).
+        Sid       = "CloudWatchAlarmsPublishToTheAlertsTopic"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = var.aws_account_id }
+          ArnLike      = { "aws:SourceArn" = local.alarm_arn_pattern }
         }
       },
       {
@@ -209,6 +227,21 @@ locals {
           StringLike = { "kms:EncryptionContext:aws:states:stateMachineArn" = local.state_machine_arn_pattern }
         }
       },
+      {
+        # scripts/release_operator.py runs as an SSO operator: StartExecution
+        # encrypts the input, DescribeExecution and GetExecutionHistory
+        # decrypt it. Only through Step Functions, only these state machines.
+        Sid       = "StepFunctionsReleaseOperators"
+        Effect    = "Allow"
+        Principal = { AWS = local.account_root }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          ArnLike      = { "aws:PrincipalArn" = local.sso_operator_role_pattern }
+          StringEquals = { "kms:ViaService" = "states.${var.region}.amazonaws.com" }
+          StringLike   = { "kms:EncryptionContext:aws:states:stateMachineArn" = local.state_machine_arn_pattern }
+        }
+      },
     ],
   )
 
@@ -225,7 +258,7 @@ locals {
     "arn:aws:iam::${var.aws_account_id}:role/${local.name_prefix}-*",
     # Operators upload reviewed CloudFormation templates to the artifacts
     # bucket, and CloudFormation reads them with the operator's credentials.
-    "arn:aws:iam::${var.aws_account_id}:role/aws-reserved/sso.amazonaws.com/*",
+    local.sso_operator_role_pattern,
     var.forms_malware_scan_role_arn == null ? "" : var.forms_malware_scan_role_arn,
   ])
 
@@ -263,9 +296,12 @@ locals {
       Resource  = "*"
       Condition = {
         ArnEquals = { "aws:PrincipalArn" = sort(distinct(var.session_secret_role_arns)) }
-        # An encryption context must be present; the envelope binds each
-        # value to its column and row.
-        Null = { "kms:EncryptionContextKeys" = "false" }
+        # The envelope's one encryption context (shared/envelope.py
+        # KMS_CONTEXT) must be present, alone; the envelope binds each value
+        # to its column and row inside the sealed value.
+        Null                        = { "kms:EncryptionContextKeys" = "false" }
+        "ForAllValues:StringEquals" = { "kms:EncryptionContextKeys" = ["purpose"] }
+        StringEquals                = { "kms:EncryptionContext:purpose" = "uid-portal-session-secrets" }
       }
     }] : statement
     if length(var.session_secret_role_arns) > 0

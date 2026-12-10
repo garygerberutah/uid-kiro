@@ -2,6 +2,14 @@
   "schema_version": 1,
   "policy": "Application Terraform may reference these resources but must never own, import, create, update, replace, delete, retag, or repair them. Only a reviewed Terraform forget transition is permitted.",
   "inventory_scope": "Known identifiers are evidence, not an allowlist. This inventory is non-exhaustive; protected resource-type families and live adopted-bucket data remain authoritative.",
+  "repository_owned_exceptions": [
+    {
+      "resource_types": ["aws_kms_key", "aws_kms_alias"],
+      "approved": "owner decision 2026-12-10 (supersedes D-093 for AT)",
+      "scope": "Only the repository-owned AT keys: declared in modules/kms_keys, called from envs/at alone, planned at module.kms_keys.* with no import, tagged Application=uid-portal-api, Environment=at, Source=aws/terraform/repos/utahdts/uid-portal/envs/at, enable_key_rotation true with rotation_period_in_days 90, single-Region, aliases under alias/uid-portal-at-. aws_kms_ stays protected everywhere else; production keys remain State-owned inputs.",
+      "enforced_by": "scripts/check-state-owned-boundary.py"
+    }
+  ],
   "protected_resource_types": [
     "aws_cloudfront_distribution",
     "aws_cloudfront_monitoring_subscription",

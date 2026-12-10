@@ -15,7 +15,7 @@ variables {
   region         = "us-west-2"
   aws_account_id = "705157108110"
   session_secret_role_arns = [
-    "arn:aws:iam::705157108110:role/uid-portal-at-portal_database",
+    "arn:aws:iam::705157108110:role/uid-portal-at-portal_session_secrets",
   ]
   release_orchestration = {
     validator_role_arn = "arn:aws:iam::705157108110:role/uid-portal-at-release-validator"
@@ -137,11 +137,13 @@ run "logs_key_serves_only_this_stack" {
       "RotateEveryNinetyDays",
       "ReadKeyConfigurationForPlans",
       "CloudWatchLogsForThisStackOnly",
+      "CloudWatchAlarmsPublishToTheAlertsTopic",
       "LambdaEnvironmentGrantsForDeployers",
       "LambdaEnvironmentForDeployers",
       "LambdaEnvironmentReadForPlans",
       "StepFunctionsManagementForDeployers",
       "StepFunctionsExecutionRoles",
+      "StepFunctionsReleaseOperators",
     ]
     error_message = "The logs key carries exactly the logs, Lambda environment and Step Functions statements."
   }
@@ -197,6 +199,71 @@ run "logs_key_serves_only_this_stack" {
     ]) == "arn:aws:states:us-west-2:705157108110:stateMachine:uid-portal-at-release*"
     error_message = "Execution roles may use the key only for the release state machines."
   }
+}
+
+run "release_operators_use_the_logs_key_only_through_step_functions" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.this["logs"].policy).Statement : s
+      if s.Sid == "StepFunctionsReleaseOperators"
+      ]) == {
+      Sid       = "StepFunctionsReleaseOperators"
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::705157108110:root" }
+      Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+      Resource  = "*"
+      Condition = {
+        ArnLike      = { "aws:PrincipalArn" = "arn:aws:iam::705157108110:role/aws-reserved/sso.amazonaws.com/*" }
+        StringEquals = { "kms:ViaService" = "states.us-west-2.amazonaws.com" }
+        StringLike   = { "kms:EncryptionContext:aws:states:stateMachineArn" = "arn:aws:states:us-west-2:705157108110:stateMachine:uid-portal-at-release*" }
+      }
+    }
+    error_message = "SSO operators may use the logs key only through Step Functions, only for the release state machines."
+  }
+}
+
+run "cloudwatch_alarms_may_publish_to_the_encrypted_alerts_topic" {
+  command = plan
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.this["logs"].policy).Statement : s
+      if s.Sid == "CloudWatchAlarmsPublishToTheAlertsTopic"
+      ]) == {
+      Sid       = "CloudWatchAlarmsPublishToTheAlertsTopic"
+      Effect    = "Allow"
+      Principal = { Service = "cloudwatch.amazonaws.com" }
+      Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+      Resource  = "*"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = "705157108110" }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:cloudwatch:us-west-2:705157108110:alarm:uid-portal-at-*" }
+      }
+    }
+    error_message = "Only this account's uid-portal-at alarms may use the logs key, and only to publish to the encrypted topic."
+  }
+
+  assert {
+    condition = alltrue([
+      for purpose in ["storage", "session-secrets"] :
+      length([for s in jsondecode(aws_kms_key.this[purpose].policy).Statement : s if try(s.Principal.Service, "") == "cloudwatch.amazonaws.com"]) == 0
+    ])
+    error_message = "CloudWatch is admitted to the logs key alone."
+  }
+}
+
+run "session_key_refuses_the_shared_fleet_role" {
+  command = plan
+
+  variables {
+    session_secret_role_arns = [
+      "arn:aws:iam::705157108110:role/uid-portal-at-portal_database",
+    ]
+  }
+
+  expect_failures = [var.session_secret_role_arns]
 }
 
 run "storage_key_works_only_through_s3" {
@@ -260,8 +327,10 @@ run "session_key_is_only_for_the_sealing_roles_with_context" {
       Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
       Resource  = "*"
       Condition = {
-        ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::705157108110:role/uid-portal-at-portal_database"] }
-        Null      = { "kms:EncryptionContextKeys" = "false" }
+        ArnEquals                   = { "aws:PrincipalArn" = ["arn:aws:iam::705157108110:role/uid-portal-at-portal_session_secrets"] }
+        Null                        = { "kms:EncryptionContextKeys" = "false" }
+        "ForAllValues:StringEquals" = { "kms:EncryptionContextKeys" = ["purpose"] }
+        StringEquals                = { "kms:EncryptionContext:purpose" = "uid-portal-session-secrets" }
       }
     }
     error_message = "Only the sealing roles may generate and decrypt data keys, and only with an encryption context."

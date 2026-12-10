@@ -23,12 +23,16 @@ variable "session_secret_role_arns" {
   type        = list(string)
   default     = []
 
+  # The sealing functions run as the dedicated routes.yaml profile
+  # portal_session_secrets (module.stack.session_sealing_role_arns follows the
+  # manifest). Any other role, such as the shared portal_database fleet role,
+  # is refused rather than admitted to the key.
   validation {
-    condition = alltrue([
+    condition = length(var.session_secret_role_arns) <= 1 && alltrue([
       for arn in var.session_secret_role_arns :
-      can(regex("^arn:aws:iam::705157108110:role/uid-portal-at-[a-z0-9_]+$", arn))
+      arn == "arn:aws:iam::705157108110:role/uid-portal-at-portal_session_secrets"
     ])
-    error_message = "session_secret_role_arns must name AT uid-portal-at execution roles exactly."
+    error_message = "session_secret_role_arns must be empty or exactly the uid-portal-at-portal_session_secrets role; move the sealing functions to iam_profile portal_session_secrets in routes.yaml."
   }
 }
 

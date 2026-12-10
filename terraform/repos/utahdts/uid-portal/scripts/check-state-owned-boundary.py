@@ -13,6 +13,9 @@ This checker has two complementary inputs:
 The source audit intentionally has no third-party parser dependency so it can
 run before ``terraform init``. Native ``.tf.json`` is parsed structurally;
 HCL ``.tf`` declarations are lexed after comments and heredocs are masked.
+
+The only exception to a protected family is the owner-approved repository
+KMS allowance (``REPOSITORY_KMS_*`` below): the AT keys of modules/kms_keys.
 """
 
 from __future__ import annotations
@@ -219,8 +222,12 @@ APPROVED_MANAGED_RESOURCE_TYPES = frozenset(
         "aws_sfn_activity",
         "aws_sfn_state_machine",
         "aws_sns_topic",
+        # Resource policies of this stack's own topic and queue (AT-only TLS
+        # transport policies; owner-approved 2026-12-10).
+        "aws_sns_topic_policy",
         "aws_sns_topic_subscription",
         "aws_sqs_queue",
+        "aws_sqs_queue_policy",
         "terraform_data",
     }
 )
@@ -280,6 +287,39 @@ API_ENV_ROOTS = frozenset(
         / env
     ).resolve()
     for env in ("at", "dev", "prod")
+)
+# Owner-approved narrow exception (2026-12-10) to the protected aws_kms_
+# family: the repository-owned AT keys. Only aws_kms_key and aws_kms_alias,
+# only declared in modules/kms_keys, only when that module is called from the
+# AT root, and only keys that are repo-tagged, single-Region and rotated every
+# 90 days with an alias under alias/uid-portal-at-. Every other aws_kms_* type,
+# any .tf.json declaration and any other root or address stay forbidden.
+REPOSITORY_KMS_RESOURCE_TYPES = frozenset({"aws_kms_key", "aws_kms_alias"})
+REPOSITORY_KMS_MODULE_DIR = (
+    Path(__file__).resolve().parents[1] / "modules" / "kms_keys"
+).resolve()
+REPOSITORY_KMS_ROOT = (
+    Path(__file__).resolve().parents[1] / "envs" / "at"
+).resolve()
+REPOSITORY_KMS_ADDRESS_PREFIX = "module.kms_keys."
+REPOSITORY_KMS_ALIAS_PREFIX = "alias/uid-portal-at-"
+REPOSITORY_KMS_ROTATION_DAYS = 90
+REPOSITORY_KMS_TAGS = {
+    "Application": "uid-portal-api",
+    "Environment": "at",
+    "Source": "aws/terraform/repos/utahdts/uid-portal/envs/at",
+}
+_KMS_KEY_SOURCE_REQUIREMENTS = (
+    (re.compile(r"(?m)^\s*enable_key_rotation\s*=\s*true\s*$"), "enable_key_rotation = true"),
+    (
+        re.compile(r"(?m)^\s*rotation_period_in_days\s*=\s*90\s*$"),
+        "rotation_period_in_days = 90",
+    ),
+    (re.compile(r"(?m)^\s*multi_region\s*=\s*false\s*$"), "multi_region = false"),
+    (re.compile(r"(?m)^\s*tags\s*="), "tags"),
+)
+_KMS_ALIAS_SOURCE_NAME = re.compile(
+    r'(?m)^\s*name\s*=\s*"alias/uid-portal-at-[a-z0-9-]*(?:\$\{[^"\r\n]*\})?"\s*$'
 )
 DEV_ARCHIVE_COMPATIBILITY_FILE = (
     Path(__file__).resolve().parents[1]
@@ -1059,10 +1099,77 @@ def _protected_target_classes(
     return sorted(set(classes))
 
 
+_REPOSITORY_KMS_ACTIONS = frozenset(
+    {("create",), ("update",), ("no-op",), ("delete",)}
+)
+
+
+def _repository_kms_key_values_violation(values: Any, after_unknown: Any) -> str | None:
+    if not isinstance(values, dict):
+        return "missing_values"
+    tags = values.get("tags")
+    unknown_tags = isinstance(after_unknown, dict) and _unknown_truthy(
+        after_unknown.get("tags")
+    )
+    if unknown_tags or not isinstance(tags, dict):
+        return "unknown_or_missing_tags"
+    for key, expected in REPOSITORY_KMS_TAGS.items():
+        if tags.get(key) != expected:
+            return f"tag_{key}_not_{expected}"
+    if values.get("enable_key_rotation") is not True:
+        return "rotation_disabled"
+    if values.get("rotation_period_in_days") != REPOSITORY_KMS_ROTATION_DAYS:
+        return f"rotation_period_not_{REPOSITORY_KMS_ROTATION_DAYS}_days"
+    if values.get("multi_region") is not False:
+        return "multi_region_or_unknown"
+    return None
+
+
+def _repository_kms_alias_values_violation(values: Any) -> str | None:
+    name = values.get("name") if isinstance(values, dict) else None
+    if not isinstance(name, str) or not name.startswith(REPOSITORY_KMS_ALIAS_PREFIX):
+        return f"alias_not_{REPOSITORY_KMS_ALIAS_PREFIX}"
+    return None
+
+
+def _repository_kms_plan_violation(
+    address: str, resource_type: str, change: dict[str, Any], actions: tuple[str, ...]
+) -> str | None:
+    """Return why a planned KMS change leaves the reviewed AT contract."""
+
+    if not address.startswith(REPOSITORY_KMS_ADDRESS_PREFIX):
+        return "outside_module.kms_keys"
+    if change.get("importing") is not None:
+        return "import"
+    if actions not in _REPOSITORY_KMS_ACTIONS:
+        return "replace_or_unsupported_action"
+    # Deleting a key makes everything it encrypted unreadable (sealed session
+    # secrets included); the module sets prevent_destroy, and no plan may
+    # schedule it. An alias is only a pointer and may be removed.
+    if resource_type == "aws_kms_key" and actions == ("delete",):
+        return "key_deletion"
+    # The before value proves an existing object is this repository's;
+    # the after value is what the apply will leave in AWS.
+    sides: list[tuple[Any, Any]] = []
+    if actions != ("create",):
+        sides.append((change.get("before"), None))
+    if actions != ("delete",):
+        sides.append((change.get("after"), change.get("after_unknown")))
+    for values, after_unknown in sides:
+        if resource_type == "aws_kms_key":
+            reason = _repository_kms_key_values_violation(values, after_unknown)
+        else:
+            reason = _repository_kms_alias_values_violation(values)
+        if reason is not None:
+            return reason
+    return None
+
+
 def plan_violations(
     plan: dict[str, Any],
     policy: OwnershipPolicy | None = None,
     *,
+    repository_kms_root: bool = False,
     expected_gateway_domain: str | None = None,
     expected_gateway_domain_ownership: str | None = None,
     expected_gateway_certificate_arn: str | None = None,
@@ -1179,6 +1286,15 @@ def plan_violations(
             isinstance(import_id, str)
             and (resource_type, address, import_id) in APPROVED_IMPORT_IDENTITIES
         )
+        if repository_kms_root and resource_type in REPOSITORY_KMS_RESOURCE_TYPES:
+            reason = _repository_kms_plan_violation(address, resource_type, change, actions)
+            if reason is None:
+                continue
+            violations.append(
+                f"plan:{address}\t{resource_type}\t{','.join(actions)}\t"
+                f"repository_kms_contract:{reason}"
+            )
+            continue
         if importing and not approved_import:
             detail = ",".join(actions)
             violations.append(
@@ -1427,10 +1543,33 @@ def _json_resource_blocks(value: Any, path: Path) -> Iterator[tuple[str, str, An
             yield resource_type, name, body
 
 
+def _repository_kms_source_violations(
+    location: str, resource_type: str, name: str, body: str
+) -> list[str]:
+    """Hold an allowed repository KMS declaration to its reviewed shape."""
+
+    if resource_type == "aws_kms_alias":
+        if _KMS_ALIAS_SOURCE_NAME.search(body) is None:
+            return [
+                f"{location}: resource.aws_kms_alias.{name} must be named "
+                f'"{REPOSITORY_KMS_ALIAS_PREFIX}..."'
+            ]
+        return []
+    return [
+        f"{location}: resource.aws_kms_key.{name} must set {requirement}"
+        for pattern, requirement in _KMS_KEY_SOURCE_REQUIREMENTS
+        if pattern.search(body) is None
+    ]
+
+
 def _source_file_violations(
-    path: Path, policy: OwnershipPolicy
+    path: Path, policy: OwnershipPolicy, *, repository_kms: bool = False
 ) -> tuple[list[str], list[str]]:
-    """Return violations and literal local module sources in one source file."""
+    """Return violations and literal local module sources in one source file.
+
+    ``repository_kms`` is true only for files of the reviewed key module when
+    it is reached from the AT root; JSON declarations never receive it.
+    """
 
     violations: list[str] = []
     local_sources: list[str] = []
@@ -1542,7 +1681,11 @@ def _source_file_violations(
         if kind == "resource":
             if second is None:
                 raise ValueError(f"{path}: malformed resource block")
-            if is_forbidden_managed_resource(first, policy):
+            if repository_kms and first in REPOSITORY_KMS_RESOURCE_TYPES:
+                violations.extend(
+                    _repository_kms_source_violations(location, first, second, body)
+                )
+            elif is_forbidden_managed_resource(first, policy):
                 violations.append(
                     f"{location}: resource.{first}.{second} declares forbidden ownership"
                 )
@@ -1591,8 +1734,16 @@ def source_violations(
 
     policy = policy or load_ownership_policy(DEFAULT_OWNERSHIP_MANIFEST)
     pending = [root.resolve() for root in roots]
-    visited: set[Path] = set()
     violations: list[str] = []
+    # The key module is never a deployable root of its own; supplied this
+    # way it is audited without the repository KMS allowance.
+    kms_module_was_supplied = REPOSITORY_KMS_MODULE_DIR in pending
+    if kms_module_was_supplied:
+        violations.append(
+            f"{REPOSITORY_KMS_MODULE_DIR}: the repository KMS module is not a "
+            "Terraform root; audit envs/at instead"
+        )
+    visited: set[Path] = set()
     while pending:
         root = pending.pop()
         if root in visited:
@@ -1603,9 +1754,14 @@ def source_violations(
         if ".terraform" in root.parts:
             raise ValueError(f"refusing to audit generated .terraform content: {root}")
 
+        repository_kms = (
+            root == REPOSITORY_KMS_MODULE_DIR and not kms_module_was_supplied
+        )
         files = sorted(root.glob("*.tf")) + sorted(root.glob("*.tf.json"))
         for path in files:
-            file_violations, local_sources = _source_file_violations(path, policy)
+            file_violations, local_sources = _source_file_violations(
+                path, policy, repository_kms=repository_kms
+            )
             violations.extend(file_violations)
             for source in local_sources:
                 child = (root / source).resolve()
@@ -1613,8 +1769,15 @@ def source_violations(
                     violations.append(
                         f"{path}: local module source {source!r} enters .terraform"
                     )
-                else:
-                    pending.append(child)
+                    continue
+                # Checked here, not when the module is visited: the visit is
+                # deduplicated, so a second caller would otherwise go unseen.
+                if child == REPOSITORY_KMS_MODULE_DIR and root != REPOSITORY_KMS_ROOT:
+                    violations.append(
+                        f"{path}: the repository KMS module may be called only "
+                        "from envs/at"
+                    )
+                pending.append(child)
     return sorted(set(violations))
 
 
@@ -1670,10 +1833,15 @@ def main() -> int:
         violations = source_violations(terraform_roots, policy)
         if args.plan_json is not None:
             gateway_contract = _expected_gateway_contract(terraform_roots)
+            # The KMS allowance needs the AT root, and only the AT root.
+            repository_kms_root = bool(terraform_roots) and all(
+                root.resolve() == REPOSITORY_KMS_ROOT for root in terraform_roots
+            )
             violations.extend(
                 plan_violations(
                     _load_plan(args.plan_json),
                     policy,
+                    repository_kms_root=repository_kms_root,
                     expected_gateway_domain=(
                         gateway_contract[0] if gateway_contract is not None else None
                     ),

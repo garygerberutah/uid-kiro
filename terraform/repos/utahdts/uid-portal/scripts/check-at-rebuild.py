@@ -98,10 +98,20 @@ APPLICATION_HOLD_TYPES = frozenset(
         "aws_apigatewayv2_domain_name",
         "aws_cloudwatch_log_group",
         "aws_sns_topic",
+        "aws_sns_topic_policy",
         "aws_sns_topic_subscription",
         "aws_sqs_queue",
+        "aws_sqs_queue_policy",
     }
 )
+
+# The owner-approved narrow exception to the State-owned aws_kms_ family
+# (2026-12-10), matching check-state-owned-boundary.py: the repository-owned
+# AT keys and aliases of module.kms_keys in the AT root. They are application
+# held, never deleted by a teardown: deleting a key makes everything it
+# encrypted unreadable. Any other KMS type or address stays State-owned.
+REPOSITORY_KMS_TYPES = frozenset({"aws_kms_key", "aws_kms_alias"})
+REPOSITORY_KMS_ADDRESS_PREFIX = "module.kms_keys."
 
 # State-owned/durable infrastructure is immutable to this repository.  Prefix
 # matching is deliberate here: a provider adding a more specific resource in
@@ -289,6 +299,12 @@ def _disposition(resource_type: str, address: str, root_label: str) -> str:
     ):
         # The report-artifact bucket is UID application-owned, unlike adopted
         # SIFE storage, but still durable and excluded from the first teardown.
+        return "application-hold"
+    if (
+        root_label == "at"
+        and resource_type in REPOSITORY_KMS_TYPES
+        and address.startswith(REPOSITORY_KMS_ADDRESS_PREFIX)
+    ):
         return "application-hold"
     if resource_type.startswith(STATE_OWNED_PREFIXES):
         return "state-owned"

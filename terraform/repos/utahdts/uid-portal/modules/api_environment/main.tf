@@ -640,6 +640,14 @@ locals {
       secret_kms_key_arns = local.portal_secret_kms_key_arns
       vpc_access          = true
     })
+    # portal_database plus the session-secrets key: the sealing functions
+    # (local.session_sealing_function_ids) alone use this profile, so the
+    # module "iam" call below grants the key to this role only.
+    portal_session_secrets = merge(local.empty_iam_profile, {
+      secret_arns         = local.portal_secret_arns
+      secret_kms_key_arns = local.portal_secret_kms_key_arns
+      vpc_access          = true
+    })
     licensee_database = merge(local.empty_iam_profile, {
       secret_arns = concat(local.portal_secret_arns, local.snap_secret_arns)
       secret_kms_key_arns = concat(
@@ -1191,15 +1199,19 @@ module "alerting" {
 
   name_prefix  = local.name_prefix
   alert_emails = var.alert_emails
-  tags         = local.tags
+  # AT: the logs key, whose policy admits cloudwatch.amazonaws.com so alarm
+  # delivery works. Production keeps alias/aws/sns until the State key owner
+  # admits CloudWatch on a production key.
+  topic_kms_key_id = var.env_name == "at" && var.kms_key_arn != null ? var.kms_key_arn : "alias/aws/sns"
+  tags             = local.tags
 }
 
 module "iam" {
   source = "../iam"
 
-  name_prefix   = local.name_prefix
-  region        = var.region
-  account_id    = var.aws_account_id
+  name_prefix = local.name_prefix
+  region      = var.region
+  account_id  = var.aws_account_id
   role_profiles = {
     for profile, capabilities in local.iam_role_profiles : profile => merge(capabilities, {
       session_kms_key_arns = contains(local.session_sealing_profiles, profile) ? local.session_secrets_kms_key_arns : []
@@ -1494,6 +1506,13 @@ resource "aws_lambda_layer_version" "deps" {
         for id in local.session_sealing_function_ids : contains(keys(local.all_functions), id)
       ])
       error_message = "session_secrets_kms_key_arn is set, so portal_auth, portal_drafts_key and portal_preferences must all be manifest functions; a renamed sealing function would silently lose its key."
+    }
+
+    precondition {
+      # The session key and its identity grant follow the sealing functions'
+      # profile; only the dedicated profile keeps the key off the CRUD fleet.
+      condition     = var.session_secrets_kms_key_arn == null || local.session_sealing_profiles == toset(["portal_session_secrets"])
+      error_message = "session_secrets_kms_key_arn is set, so portal_auth, portal_drafts_key and portal_preferences must all use iam_profile portal_session_secrets in routes.yaml, and no other profile may receive the session-secrets key."
     }
 
     precondition {

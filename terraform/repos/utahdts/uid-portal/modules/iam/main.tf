@@ -228,11 +228,17 @@ resource "aws_iam_role_policy" "encrypted_data" {
 locals {
   session_secret_statements = {
     for profile, capabilities in local.session_secret_profiles : profile => [{
-      Sid       = "SealSessionSecrets"
-      Effect    = "Allow"
-      Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
-      Resource  = capabilities.session_kms_key_arns
-      Condition = { Null = { "kms:EncryptionContextKeys" = "false" } }
+      Sid      = "SealSessionSecrets"
+      Effect   = "Allow"
+      Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+      Resource = capabilities.session_kms_key_arns
+      # Only the envelope's one context (shared/envelope.py KMS_CONTEXT):
+      # present, no other key, and the session-secrets purpose.
+      Condition = {
+        Null                        = { "kms:EncryptionContextKeys" = "false" }
+        "ForAllValues:StringEquals" = { "kms:EncryptionContextKeys" = ["purpose"] }
+        StringEquals                = { "kms:EncryptionContext:purpose" = "uid-portal-session-secrets" }
+      }
     }]
   }
 }

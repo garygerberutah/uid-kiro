@@ -158,6 +158,20 @@ module "kms_keys" {
   tags                        = var.tags
 }
 
+# TLS-only policies of the stack's alerts topic and dead-letter queue. AT
+# only (owner decision 2026-12-10); production receives them through the
+# State handoff, so no module production reaches declares them.
+module "alerting_transport" {
+  source = "../../modules/alerting/transport"
+
+  name_prefix    = "uid-portal-at"
+  region         = var.region
+  aws_account_id = var.aws_account_id
+  topic_arn      = module.stack.alert_topic_arn
+  dlq_arn        = module.stack.dead_letter_queue.arn
+  dlq_url        = module.stack.dead_letter_queue.url
+}
+
 check "recorded_key_arns_are_this_roots_keys" {
   assert {
     condition = alltrue([
