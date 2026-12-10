@@ -26,9 +26,11 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+# The consuming application links this repository in as `aws/`. Keep the
+# link path (no symlink resolution) or honor UID_APP_ROOT.
+SCRIPT_DIR = Path(os.path.normpath(os.path.abspath(__file__))).parent
 INFRA_ROOT = SCRIPT_DIR.parent
-REPO_ROOT = SCRIPT_DIR.parents[5]
+REPO_ROOT = Path(os.environ.get("UID_APP_ROOT") or SCRIPT_DIR.parents[5])
 BOUNDARY_SCRIPT = SCRIPT_DIR / "check-state-owned-boundary.py"
 OWNERSHIP_SCRIPT = SCRIPT_DIR / "check-api-gateway-ownership.py"
 MANIFEST = INFRA_ROOT / "state-owned-resources.json"
